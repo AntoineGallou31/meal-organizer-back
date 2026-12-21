@@ -1,0 +1,175 @@
+// Serveur MCP "Meal Organizer — recettes" : expose la bibliothèque de recettes
+// à Claude (app, web, Claude Code). Chaque outil appelle l'API REST existante,
+// pour garder exactement les mêmes règles que l'app (catégorisation, saison,
+// détection de doublons, scraping).
+const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
+const { z } = require('zod');
+
+const MONTHS = [
+  'Janvier', 'Fevrier', 'Mars', 'Avril', 'Mai', 'Juin',
+  'Juillet', 'Aout', 'Septembre', 'Octobre', 'Novembre', 'Decembre',
+];
+
+const monthSchema = z.enum(MONTHS);
+const uuidSchema = z.string().uuid();
+
+const recipeFields = {
+  ingredients: z.array(z.string()).describe('Une ligne par ingrédient, quantité et unité comprises (ex. "200 g de riz basmati").'),
+  steps: z.array(z.string()).describe('Une entrée par étape, dans l\'ordre.'),
+  servings: z.number().int().positive().nullable().describe('Nombre de portions de la recette.'),
+  prepTime: z.number().int().nonnegative().nullable().describe('Temps total de préparation, en minutes.'),
+  sourceUrl: z.string().url().nullable().describe('Lien vers la recette d\'origine.'),
+  imageUrl: z.string().url().nullable().describe('Lien vers une photo du plat.'),
+  months: z.array(monthSchema).describe('Mois de saison, sans accent. Si absent à la création, ils sont déduits des ingrédients.'),
+  categoryIds: z.array(uuidSchema).describe('Identifiants de catégories (voir list_categories).'),
+};
+
+function toolResult(data) {
+  return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
+}
+
+function toolError(message, details) {
+  const text = details ? `${message}\n${JSON.stringify(details, null, 2)}` : message;
+  return { isError: true, content: [{ type: 'text', text }] };
+}
+
+function compactRecipe(recipe) {
+  const { similarRecipes, restrictedDetail, ...rest } = recipe;
+  return rest;
+}
+
+// callApi(method, path, body) -> { status, data }
+function createRecipesServer(callApi) {
+  const server = new McpServer({ name: 'meal-organizer-recettes', version: '1.0.0' });
+
+  async function call(method, path, body) {
+    const { status, data } = await callApi(method, path, body);
+    if (status >= 400) {
+      const error = new Error((data && data.error) || `Erreur ${status}`);
+      error.status = status;
+      error.data = data;
+      throw error;
+    }
+    return data;
+  }
+
+  function safe(handler) {
+    return async (args) => {
+      try {
+        return await handler(args);
+      } catch (error) {
+        return toolError(`Échec (${error.status || 'réseau'}) : ${error.message}`, error.data);
+      }
+    };
+  }
+
+  server.registerTool('search_recipes', {
+    title: 'Chercher des recettes',
+    description: 'Cherche dans la bibliothèque Meal Organizer. Renvoie un résumé (id, titre, temps) ; utiliser get_recipe pour le détail. Tous les filtres sont optionnels et se combinent.',
+    inputSchema: {
+      search: z.string().optional().describe('Texte cherché dans le titre.'),
+      ingredient: z.string().optional().describe('Ingrédient contenu dans la recette.'),
+      month: monthSchema.optional().describe('Mois de saison.'),
+      categoryId: uuidSchema.optional(),
+      prepMax: z.number().int().positive().optional().describe('Temps de préparation maximal, en minutes.'),
+      incomplete: z.boolean().optional().describe('true : seulement les recettes sans ingrédients ou sans étapes.'),
+      sort: z.enum(['newest', 'oldest', 'prepTime', 'popular']).optional(),
+      page: z.number().int().positive().optional(),
+      limit: z.number().int().min(1).max(100).optional().describe('Résultats par page (24 par défaut).'),
+    },
+    annotations: { readOnlyHint: true },
+  }, safe(async (args) => {
+    const params = new URLSearchParams({ summary: 'true', includeCookCount: 'true' });
+    for (const [key, value] of Object.entries(args)) {
+      if (value !== undefined) params.set(key, String(value));
+    }
+    const data = await call('GET', `/api/recipes?${params}`);
+    return toolResult({
+      page: data.page,
+      hasMore: data.hasMore,
+      items: data.items.map(({ id, title, prepTime, category, cookCount }) => ({
+        id, title, prepTime, category, cookCount,
+      })),
+    });
+  }));
+
+  server.registerTool('get_recipe', {
+    title: 'Lire une recette',
+    description: 'Renvoie une recette complète : ingrédients, étapes, portions, mois, catégories, lien.',
+    inputSchema: { id: uuidSchema },
+    annotations: { readOnlyHint: true },
+  }, safe(async ({ id }) => toolResult(compactRecipe(await call('GET', `/api/recipes/${id}`)))));
+
+  server.registerTool('list_categories', {
+    title: 'Lister les catégories',
+    description: 'Liste les catégories de recettes avec leur identifiant.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, safe(async () => {
+    const data = await call('GET', '/api/categories');
+    const list = Array.isArray(data) ? data : (data.items || data.categories || []);
+    return toolResult(list.map(({ id, name, recipeCount, recipe_count }) => ({
+      id, name, recipeCount: recipeCount ?? recipe_count,
+    })));
+  }));
+
+  server.registerTool('create_recipe', {
+    title: 'Ajouter une recette',
+    description: 'Crée une recette saisie à la main. Sans categoryIds, la catégorie est détectée depuis le titre. Pour une recette venant d\'un site, préférer import_recipe.',
+    inputSchema: {
+      title: z.string().min(1),
+      ...Object.fromEntries(Object.entries(recipeFields).map(([key, schema]) => [key, schema.optional()])),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  }, safe(async (args) => {
+    const recipe = await call('POST', '/api/recipes', args);
+    return toolResult({ created: true, ...compactRecipe(recipe) });
+  }));
+
+  server.registerTool('import_recipe', {
+    title: 'Importer une recette depuis un lien',
+    description: 'Importe une recette depuis l\'URL d\'un site, comme le bouton d\'import de l\'app. Refuse un lien déjà importé. Si des champs manquent, renvoie un aperçu : relancer avec force=true pour importer quand même, puis compléter avec update_recipe.',
+    inputSchema: {
+      url: z.string().url(),
+      force: z.boolean().optional().describe('Importer même si certains champs (étapes, temps…) n\'ont pas été trouvés.'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, async ({ url, force }) => {
+    const { status, data } = await callApi('POST', '/api/recipes/import', { url, forceImport: force === true });
+    if (status === 201) return toolResult({ imported: true, ...compactRecipe(data) });
+    if (data && data.code === 'DUPLICATE_IMPORTED_RECIPE') {
+      return toolError('Cette recette est déjà dans la bibliothèque.', data.details || data);
+    }
+    if (data && (data.code === 'IMPORT_VALIDATION_FAILED' || data.code === 'IMPORT_BLOCKED')) {
+      return toolError(`${data.error} Champs manquants : ${(data.missingFields || []).join(', ')}.`, data.recipePreview);
+    }
+    return toolError(`Import impossible (${status}) : ${(data && data.error) || 'erreur inconnue'}`, data && data.details);
+  });
+
+  server.registerTool('update_recipe', {
+    title: 'Modifier une recette',
+    description: 'Met à jour une recette existante. Seuls les champs fournis changent ; une liste (ingredients, steps, months, categoryIds) remplace entièrement l\'ancienne : lire la recette avec get_recipe avant de la modifier.',
+    inputSchema: {
+      id: uuidSchema,
+      title: z.string().min(1).optional(),
+      ...Object.fromEntries(Object.entries(recipeFields).map(([key, schema]) => [key, schema.optional()])),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+  }, safe(async ({ id, categoryIds, ...fields }) => {
+    if (Object.keys(fields).length === 0 && categoryIds === undefined) {
+      return toolError('Aucun champ à modifier.');
+    }
+    if (Object.keys(fields).length > 0) {
+      await call('PUT', `/api/recipes/${id}`, fields);
+    }
+    if (categoryIds !== undefined) {
+      if (categoryIds.length === 0) return toolError('Une recette doit garder au moins une catégorie.');
+      await call('POST', `/api/recipes/${id}/categories`, { categoryIds });
+    }
+    return toolResult({ updated: true, ...compactRecipe(await call('GET', `/api/recipes/${id}`)) });
+  }));
+
+  return server;
+}
+
+module.exports = { createRecipesServer, MONTHS };

@@ -23,6 +23,9 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '10mb' }));
 
+// Connecteur MCP pour Claude (voir src/mcp/mountMcp.js)
+require('../src/mcp/mountMcp').mountMcp(app);
+
 app.get('/health', (_req, res) => {
   logKeepAlive('/health');
   res.json({ status: 'ok', timestamp: Date.now() });
