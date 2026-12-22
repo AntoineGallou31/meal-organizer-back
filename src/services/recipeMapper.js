@@ -35,6 +35,8 @@ function mapRecipeWithCategories(recipe, { cookCount } = {}) {
     mainProtein: recipe.main_protein ?? null,
     verified: Boolean(recipe.verified_at),
     verifiedAt: recipe.verified_at ?? null,
+    dishType: recipe.dish_type ?? null,
+    completeWith: Array.isArray(recipe.complete_with) ? recipe.complete_with : [],
   };
 }
 

@@ -21,6 +21,8 @@ const recipeFields = {
   sourceUrl: z.string().url().nullable().describe('Lien vers la recette d\'origine.'),
   imageUrl: z.string().url().nullable().describe('Lien vers une photo du plat.'),
   months: z.array(monthSchema).describe('Mois de saison, sans accent. Si absent à la création, ils sont déduits des ingrédients.'),
+  dishType: z.enum(['plat-complet', 'accompagnement']).nullable().describe('plat-complet : féculent, protéine et légumes aux bonnes doses ; accompagnement : il manque au moins un des trois ; null : non précisé.'),
+  completeWith: z.array(z.enum(['proteine', 'feculent', 'legumes'])).describe('Pour un accompagnement seulement : ce qu\'il faut ajouter pour un repas complet.'),
   categoryIds: z.array(uuidSchema).describe('Identifiants de catégories (voir list_categories).'),
 };
 
@@ -88,8 +90,8 @@ function createRecipesServer(callApi) {
     return toolResult({
       page: data.page,
       hasMore: data.hasMore,
-      items: data.items.map(({ id, title, prepTime, category, cookCount, verified }) => ({
-        id, title, prepTime, category, cookCount, verified,
+      items: data.items.map(({ id, title, prepTime, category, cookCount, verified, dishType, completeWith }) => ({
+        id, title, prepTime, category, cookCount, verified, dishType, completeWith,
       })),
     });
   }));

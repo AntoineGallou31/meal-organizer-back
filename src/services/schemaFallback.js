@@ -18,23 +18,30 @@ const isMissingTableError = (error) => error?.code === 'PGRST205'
 const NUTRITION_COLUMNS = 'nutrition,diet_tags,main_protein';
 // Colonne ajoutée par src/scripts/sql/verified.sql
 const VERIFIED_COLUMN = 'verified_at';
+// Colonnes ajoutées par src/scripts/sql/dish-type.sql
+const DISH_TYPE_COLUMNS = 'dish_type,complete_with';
 // Après un échec, on ne retente les colonnes qu'au bout de ce délai
 const RETRY_AFTER_MS = 5 * 60 * 1000;
 let nutritionMissingAt = 0;
 let verifiedMissingAt = 0;
+let dishTypeMissingAt = 0;
 
 const isVerifiedColumnMissing = (error) => isMissingColumnError(error)
   && error.message.includes(VERIFIED_COLUMN);
 
+const isDishTypeColumnMissing = (error) => isMissingColumnError(error)
+  && DISH_TYPE_COLUMNS.split(',').some((column) => error.message.includes(column));
+
 // buildQuery(extraColumns) construit la requête complète ; extraColumns liste
 // les colonnes ajoutées présentes dans la base, suivies d'une virgule, ou « »
-// (à placer en tête du select). Les deux fichiers SQL sont indépendants :
-// l'absence de verified_at ne fait pas perdre la nutrition.
+// (à placer en tête du select). Les fichiers SQL sont indépendants : l'absence
+// des colonnes de l'un ne fait pas perdre celles des autres.
 // requireColumns / requireVerified : la requête filtre sur ces colonnes ; sans
 // elles, aucune recette ne peut correspondre et on renvoie une liste vide.
 async function selectWithExtraColumns(buildQuery, { requireColumns = false, requireVerified = false } = {}) {
   let withNutrition = Date.now() - nutritionMissingAt > RETRY_AFTER_MS;
   let withVerified = Date.now() - verifiedMissingAt > RETRY_AFTER_MS;
+  let withDishType = Date.now() - dishTypeMissingAt > RETRY_AFTER_MS;
 
   for (;;) {
     if ((requireColumns && !withNutrition) || (requireVerified && !withVerified)) {
@@ -44,6 +51,7 @@ async function selectWithExtraColumns(buildQuery, { requireColumns = false, requ
     const columns = [
       withNutrition ? NUTRITION_COLUMNS : null,
       withVerified ? VERIFIED_COLUMN : null,
+      withDishType ? DISH_TYPE_COLUMNS : null,
     ].filter(Boolean);
     const result = await buildQuery(columns.map((column) => `${column},`).join(''));
     if (!isMissingColumnError(result.error) || !columns.length) return result;
@@ -51,6 +59,9 @@ async function selectWithExtraColumns(buildQuery, { requireColumns = false, requ
     if (withVerified && isVerifiedColumnMissing(result.error)) {
       withVerified = false;
       verifiedMissingAt = Date.now();
+    } else if (withDishType && isDishTypeColumnMissing(result.error)) {
+      withDishType = false;
+      dishTypeMissingAt = Date.now();
     } else if (withNutrition) {
       withNutrition = false;
       nutritionMissingAt = Date.now();
@@ -64,6 +75,7 @@ module.exports = {
   isMissingColumnError,
   isMissingTableError,
   isVerifiedColumnMissing,
+  isDishTypeColumnMissing,
   selectWithExtraColumns,
   NUTRITION_COLUMNS,
 };

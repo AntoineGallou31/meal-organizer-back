@@ -15,7 +15,7 @@ const { getRecipeStats } = require('../services/recipeStats');
 const { onlyIncompleteRecipes } = require('../services/recipeCompleteness');
 const { analyzeRecipe, getDefaultMatcher, toGrams } = require('../services/ingredientAnalyzer');
 const { FOOD_COLUMNS } = require('../services/foodMatchers');
-const { isVerifiedColumnMissing, selectWithExtraColumns } = require('../services/schemaFallback');
+const { isVerifiedColumnMissing, isDishTypeColumnMissing, selectWithExtraColumns } = require('../services/schemaFallback');
 const validateUUID = require('../middlewares/validateUUID');
 const { APIError, handleError } = require('../services/errorHandler');
 const router = Router();
@@ -24,6 +24,8 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 const DIET_TAGS = ['viande', 'poisson', 'vegetarien', 'vegan', 'sans-gluten', 'sans-lactose'];
 const MAIN_PROTEINS = ['animale', 'oeufs-laitiers', 'vegetale'];
+const DISH_TYPES = ['plat-complet', 'accompagnement'];
+const COMPLETE_WITH = ['proteine', 'feculent', 'legumes'];
 // Après une correction d'ingrédient, nombre maximal d'autres recettes réanalysées
 // dans la même requête (les suivantes le seront par analyzeRecipes.js)
 const MAX_REANALYZED_RECIPES = 40;
@@ -404,6 +406,24 @@ async function collectRecipeIdsByIngredientTerms(terms = []) {
   return [...foundIds];
 }
 
+// Colonnes dish_type et complete_with à partir de dishType et completeWith. Seul un
+// accompagnement se complète : un autre type vide complete_with, et une liste non
+// vide envoyée seule fait de la recette un accompagnement.
+// Les clés absentes ne sont pas renvoyées : à la création, supabase-js enverrait
+// null pour une clé undefined au lieu de laisser la valeur par défaut.
+function normalizeDishType({ dishType, completeWith }) {
+  const columns = {};
+  if (Array.isArray(completeWith)) columns.complete_with = [...new Set(completeWith)];
+
+  if (dishType !== undefined) {
+    columns.dish_type = dishType || null;
+    if (dishType !== 'accompagnement') columns.complete_with = [];
+  } else if (columns.complete_with?.length) {
+    columns.dish_type = 'accompagnement';
+  }
+  return columns;
+}
+
 function normalizeRecipePayload(body = {}, { partial = false } = {}) {
   const title = typeof body.title === 'string' ? body.title.trim() : undefined;
   const ingredients = Array.isArray(body.ingredients)
@@ -434,6 +454,7 @@ function normalizeRecipePayload(body = {}, { partial = false } = {}) {
     verified_at: typeof body.verified === 'boolean'
       ? (body.verified ? new Date().toISOString() : null)
       : undefined,
+    ...normalizeDishType(body),
   };
 
   if (partial) {
@@ -449,6 +470,12 @@ function normalizeRecipePayload(body = {}, { partial = false } = {}) {
   return payload;
 }
 
+const dishTypeColumnMissing = () => new APIError(
+  'Les colonnes dish_type et complete_with manquent : exécuter src/scripts/sql/dish-type.sql',
+  503,
+  'DISH_TYPE_COLUMN_MISSING'
+);
+
 function validateRecipePayload(payload, { partial = false } = {}) {
   if (!partial || payload.title !== undefined) {
     if (!payload.title) {
@@ -462,6 +489,14 @@ function validateRecipePayload(payload, { partial = false } = {}) {
 
   if (payload.steps !== undefined && !Array.isArray(payload.steps)) {
     return { error: 'Les étapes doivent être une liste', field: 'steps' };
+  }
+
+  if (payload.dish_type && !DISH_TYPES.includes(payload.dish_type)) {
+    return { error: `Type de plat inconnu. Valeurs possibles : ${DISH_TYPES.join(', ')}`, field: 'dishType' };
+  }
+
+  if (payload.complete_with?.some((item) => !COMPLETE_WITH.includes(item))) {
+    return { error: `Complément inconnu. Valeurs possibles : ${COMPLETE_WITH.join(', ')}`, field: 'completeWith' };
   }
 
   return null;
@@ -530,7 +565,7 @@ router.get('/recipes', async (req, res) => {
     const neverCooked = req.query.cooked === 'never';
     const cookCountMap = sortByPopularity || includeCookCount || neverCooked ? await getCookCountMap() : null;
 
-    // extraColumns : colonnes nutrition et verified_at, absentes tant que leur fichier SQL n'a pas ete execute
+    // extraColumns : colonnes nutrition, verified_at et type de plat, absentes tant que leur fichier SQL n'a pas ete execute
     const buildQuery = (extraColumns) => {
       let query = supabase.from('recipes').select(`${extraColumns}${selectString}`);
 
@@ -754,6 +789,7 @@ router.post('/recipes', async (req, res) => {
       .select()
       .single();
 
+    if (isDishTypeColumnMissing(error)) throw dishTypeColumnMissing();
     if (error) throw error;
 
     let autoDetected = false;
@@ -872,6 +908,7 @@ router.put('/recipes/:id', validateUUID('id'), async (req, res) => {
     if (isVerifiedColumnMissing(error)) {
       throw new APIError('La colonne verified_at manque : exécuter src/scripts/sql/verified.sql', 503, 'VERIFIED_COLUMN_MISSING');
     }
+    if (isDishTypeColumnMissing(error)) throw dishTypeColumnMissing();
     if (error) throw error;
     if (!data) {
       throw new APIError('Recette non trouvée avec cet ID', 404, 'RECIPE_NOT_FOUND');
