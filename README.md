@@ -29,7 +29,7 @@ Pensée à l'origine pour un usage personnel (à deux), l'app automatise ce qui 
 - Filtre des recettes incomplètes (sans ingrédients ou sans étapes), exclues des suggestions.
 
 ### 🧠 Suggestions intelligentes
-Feed généré à partir de la saisonnalité, de la popularité réelle (déduite de l'historique du planning), d'une pénalité de diversité pour éviter les répétitions de catégories, et d'exclusions (desserts/boissons/snacks, recettes déjà suggérées la semaine précédente).
+Idées de repas de saison à la date du repas à remplir, sans les recettes au menu la semaine d'avant, la même semaine ou celle d'après. Les plats complets passent avant les accompagnements, un plat déjà cuisiné alterne avec deux plats jamais faits, et les plats typiques du mois passent devant ceux valables toute l'année. L'ordre change chaque jour. Desserts, boissons et snacks sont exclus.
 
 ### 📅 Planning hebdomadaire
 - Vue calendrier déjeuner/dîner × 7 jours.

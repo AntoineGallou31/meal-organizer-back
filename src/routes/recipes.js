@@ -7,7 +7,7 @@ const {
   replaceCategoriesForRecipe,
   getOrCreateCategory,
 } = require('../services/categorizer');
-const { detectMonthsFromIngredients } = require('../services/ingredientMonths');
+const { detectSeason } = require('../services/ingredientMonths');
 const { normalizeMonth, normalizeMonths } = require('../services/months');
 const { mapRecipeWithCategories, keepMicronutrientsForMeals } = require('../services/recipeMapper');
 const { getCookCountMap, getCookCountForRecipe } = require('../services/recipePopularity');
@@ -752,23 +752,28 @@ router.get('/recipes/stats', async (req, res) => {
   }
 });
 
-// GET /api/recipes/suggestions
+// GET /api/recipes/suggestions?date=YYYY-MM-DD&dishType=plat-complet|accompagnement
 router.get('/recipes/suggestions', async (req, res) => {
   try {
     const page = parsePositiveInteger(req.query.page, 1);
     const limit = parsePositiveInteger(req.query.limit, 10);
-    // Semaine de reference (optionnelle) : sans elle, celle d'aujourd'hui a Paris
-    const { date } = req.query;
+    // date : date du repas a remplir (optionnelle) ; sans elle, aujourd'hui a Paris
+    const { date, dishType } = req.query;
     if (date !== undefined && !isValidDateString(date)) {
       throw new APIError('Le paramètre date doit être une date valide au format YYYY-MM-DD', 400, 'INVALID_DATE');
     }
 
-    const { items, hasMore } = await getSeasonalSuggestions({ page, limit, date });
+    if (dishType !== undefined && !DISH_TYPES.includes(dishType)) {
+      throw new APIError(`Le paramètre dishType doit être l'un de : ${DISH_TYPES.join(', ')}`, 400, 'INVALID_DISH_TYPE');
+    }
+
+    const { items, hasMore, total } = await getSeasonalSuggestions({ page, limit, date, dishType });
 
     res.json({
       page,
       limit,
       hasMore,
+      total,
       items: items.map(({ recipe, cookCount, lastCookedAt, reasons }) => ({
         ...mapRecipeWithCategories(recipe, { cookCount }),
         lastCookedAt,
@@ -843,7 +848,7 @@ router.post('/recipes', async (req, res) => {
     if (validationError) return res.status(400).json(validationError);
 
     if (!payload.months || payload.months.length === 0) {
-      payload.months = detectMonthsFromIngredients(payload.ingredients);
+      payload.months = detectSeason(payload.ingredients).months;
     }
 
     const categoryIds = req.body?.categoryIds;

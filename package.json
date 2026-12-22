@@ -14,6 +14,7 @@
     "check:categorizer": "node src/scripts/checkCategorizer.js",
     "check:parser": "node src/scripts/checkIngredientParser.js",
     "check:import": "node src/scripts/checkImportProposal.js",
+    "check:suggestions": "node src/scripts/checkSuggestionRanking.js",
     "check:nutrition": "node src/scripts/checkIngredientReview.js"
   },
   "keywords": [],

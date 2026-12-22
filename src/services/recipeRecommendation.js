@@ -2,21 +2,16 @@ const supabase = require('./supabase');
 const { getNonMealReason } = require('./mealCategories');
 const { getIncompleteRecipeIds } = require('./recipeCompleteness');
 const { MONTHS, normalizeMonth } = require('./months');
+const { rankSuggestions } = require('./suggestionRanking');
+const { selectWithExtraColumns } = require('./schemaFallback');
 
-// Au-dela de ce nombre de jours, la fraicheur est consideree maximale.
-const FRESHNESS_CAP_DAYS = 60;
 // Nombre de derniers repas planifies (faits) a regarder pour la diversite.
 const RECENT_MEALS_WINDOW = 5;
-// Malus applique (en points de score) a chaque recette deja retenue dans le
-// lot pour ses categories, afin de diversifier la selection.
-const INTRA_LIST_CATEGORY_PENALTY = 3;
+const COMPLETE_DISH = 'plat-complet';
 
-function todayDateString() {
-  return new Date().toISOString().split('T')[0];
-}
-
-function getCurrentMonthName() {
-  return MONTHS[new Date().getMonth()];
+// Mois de saison d'une date YYYY-MM-DD
+function getMonthName(dateString) {
+  return MONTHS[Number(dateString.slice(5, 7)) - 1];
 }
 
 function daysBetween(dateStringA, dateStringB) {
@@ -59,32 +54,35 @@ function addDays(dateString, days) {
   return date.toISOString().slice(0, 10);
 }
 
-// Lundi de la semaine precedente, lundi et dimanche de la semaine de `dateString`.
+// Lundi de la semaine precedente, lundi et dimanche de la semaine de `dateString`,
+// dimanche de la semaine suivante.
 function getWeekBounds(dateString) {
   const weekday = new Date(`${dateString}T00:00:00Z`).getUTCDay(); // 0 = dimanche
   const monday = addDays(dateString, -((weekday + 6) % 7));
-  return { previousMonday: addDays(monday, -7), monday, sunday: addDays(monday, 6) };
+  return { previousMonday: addDays(monday, -7), monday, sunday: addDays(monday, 6), nextSunday: addDays(monday, 13) };
 }
 
 // Recettes au menu entre le lundi de la semaine precedente et le dimanche de la
-// semaine de reference, bornes incluses : faites la semaine derniere, ou deja
-// prevues cette semaine. Renvoie id -> motif (la semaine derniere l'emporte).
+// semaine suivante, bornes incluses, autour de la semaine de reference : faites la
+// semaine d'avant, ou deja prevues. Renvoie id -> motif (la date la plus ancienne l'emporte).
 async function getRecentlyPlannedRecipes(referenceDate) {
-  const { previousMonday, monday, sunday } = getWeekBounds(referenceDate);
+  const { previousMonday, monday, sunday, nextSunday } = getWeekBounds(referenceDate);
   const { data, error } = await supabase
     .from('meal_plan_items')
     .select('recipe_id,date')
     .eq('type', 'recipe')
     .not('recipe_id', 'is', null)
     .gte('date', previousMonday)
-    .lte('date', sunday);
+    .lte('date', nextSunday)
+    .order('date', { ascending: true });
 
   if (error) throw error;
 
   const reasons = new Map();
   for (const row of data || []) {
-    if (reasons.get(row.recipe_id) === 'cookedLastWeek') continue;
-    reasons.set(row.recipe_id, row.date < monday ? 'cookedLastWeek' : 'plannedThisWeek');
+    if (reasons.has(row.recipe_id)) continue;
+    const reason = row.date < monday ? 'cookedLastWeek' : row.date <= sunday ? 'plannedThisWeek' : 'plannedNextWeek';
+    reasons.set(row.recipe_id, reason);
   }
 
   return reasons;
@@ -97,7 +95,7 @@ async function getCookHistoryMap() {
     .from('meal_plan_items')
     .select('recipe_id,date')
     .eq('type', 'recipe')
-    .lt('date', todayDateString())
+    .lt('date', getParisToday())
     .not('recipe_id', 'is', null)
     .order('date', { ascending: false });
 
@@ -122,7 +120,7 @@ async function getRecentCategoryIds(limit = RECENT_MEALS_WINDOW) {
     .from('meal_plan_items')
     .select('date,recipes(recipe_categories(category_id))')
     .eq('type', 'recipe')
-    .lt('date', todayDateString())
+    .lt('date', getParisToday())
     .not('recipe_id', 'is', null)
     .order('date', { ascending: false })
     .limit(limit);
@@ -140,22 +138,8 @@ async function getRecentCategoryIds(limit = RECENT_MEALS_WINDOW) {
   return categoryIds;
 }
 
-function computeFreshnessScore(lastDate) {
-  if (!lastDate) return 1; // jamais cuisinee = fraicheur maximale
-  const daysSince = daysBetween(todayDateString(), lastDate);
-  if (daysSince <= 0) return 0;
-  return Math.min(daysSince, FRESHNESS_CAP_DAYS) / FRESHNESS_CAP_DAYS;
-}
-
-function computeDiversityScore(recipeCategoryIds, recentCategoryIds) {
-  if (!recentCategoryIds.size) return 1;
-  if (!recipeCategoryIds.length) return 0.5;
-  const overlaps = recipeCategoryIds.some((id) => recentCategoryIds.has(id));
-  return overlaps ? 0 : 1;
-}
-
-function isInSeason(months) {
-  return Array.isArray(months) && months.some((month) => normalizeMonth(month) === getCurrentMonthName());
+function isInSeason(months, monthName) {
+  return Array.isArray(months) && months.some((month) => normalizeMonth(month) === monthName);
 }
 
 // Toutes les categories, avec is_default, lues a part pour ne pas changer la
@@ -174,76 +158,41 @@ function getRecipeCategories(recipe, categoryMap) {
 
 // Motif pour lequel une recette n'est pas suggeree, ou null si elle l'est :
 // incomplete (sans ingredients ou sans etapes), pas un plat (voir
-// mealCategories.js), au menu la semaine derniere ou cette semaine, puis hors saison.
-function getExclusionReason(recipe, { categoryMap, recentlyPlanned, incompleteRecipeIds }) {
+// mealCategories.js), au menu la semaine d'avant, la meme semaine ou celle d'apres, puis
+// hors saison le mois du repas.
+function getExclusionReason(recipe, { referenceDate, categoryMap, recentlyPlanned, incompleteRecipeIds }) {
   return (
     (incompleteRecipeIds.has(recipe.id) ? 'incomplete' : null) ||
     getNonMealReason(recipe.title, getRecipeCategories(recipe, categoryMap)) ||
     recentlyPlanned.get(recipe.id) ||
-    (isInSeason(recipe.months) ? null : 'outOfSeason')
+    (isInSeason(recipe.months, getMonthName(referenceDate)) ? null : 'outOfSeason')
   );
 }
 
-function evaluateRecipe(recipe, { history, recentCategoryIds }) {
+function toCandidate(recipe, { referenceDate, history, recentCategoryIds }) {
   const entry = history[recipe.id];
-  const cookCount = entry?.count || 0;
-  const lastDate = entry?.lastDate || null;
-  const recipeCategoryIds = (recipe.recipe_categories || [])
-    .map((rc) => rc.category_id)
-    .filter(Boolean);
+  const lastCookedAt = entry?.lastDate || null;
+  const categoryIds = (recipe.recipe_categories || []).map((link) => link.category_id).filter(Boolean);
 
   return {
+    id: recipe.id,
     recipe,
-    recipeCategoryIds,
-    cookCount,
-    lastCookedAt: lastDate,
-    freshness: computeFreshnessScore(lastDate),
-    diversity: computeDiversityScore(recipeCategoryIds, recentCategoryIds),
+    months: recipe.months,
+    categoryIds,
+    isCompleteDish: recipe.dish_type === COMPLETE_DISH,
+    cookCount: entry?.count || 0,
+    lastCookedAt,
+    daysSinceCooked: lastCookedAt ? daysBetween(referenceDate, lastCookedAt) : null,
     reasons: {
-      neverCooked: !lastDate,
+      neverCooked: !lastCookedAt,
       inSeason: true,
-      addsDiversity: computeDiversityScore(recipeCategoryIds, recentCategoryIds) === 1 && recentCategoryIds.size > 0,
+      addsDiversity: recentCategoryIds.size > 0 && !categoryIds.some((id) => recentCategoryIds.has(id)),
     },
   };
 }
 
-// Selection gloutonne : trie par popularite (cookCount desc), fraicheur en
-// departage, puis penalise a chaque tour les categories deja choisies pour
-// eviter une liste dominee par 2-3 categories.
-function orderByPopularityWithDiversity(candidates) {
-  const remaining = [...candidates];
-  const categoryPenalties = new Map();
-  const ordered = [];
-
-  while (remaining.length) {
-    let bestIndex = 0;
-    let bestRank = -Infinity;
-
-    remaining.forEach((candidate, index) => {
-      const penalty = candidate.recipeCategoryIds.reduce(
-        (sum, categoryId) => sum + (categoryPenalties.get(categoryId) || 0),
-        0
-      );
-      // cookCount domine le tri ; freshness ne sert qu'a departager a egalite.
-      const rank = candidate.cookCount * 1000 + candidate.freshness * 10 - penalty;
-      if (rank > bestRank) {
-        bestRank = rank;
-        bestIndex = index;
-      }
-    });
-
-    const [chosen] = remaining.splice(bestIndex, 1);
-    ordered.push(chosen);
-    chosen.recipeCategoryIds.forEach((categoryId) => {
-      categoryPenalties.set(categoryId, (categoryPenalties.get(categoryId) || 0) + INTRA_LIST_CATEGORY_PENALTY);
-    });
-  }
-
-  return ordered;
-}
-
 // Tout ce qu'il faut pour decider et classer les suggestions d'une semaine de
-// reference (`date`, YYYY-MM-DD ; par defaut aujourd'hui a Paris).
+// reference (`date`, YYYY-MM-DD : date du repas a remplir ; par defaut aujourd'hui a Paris).
 async function loadSuggestionContext({ date } = {}) {
   const referenceDate = date || getParisToday();
   const [
@@ -254,9 +203,9 @@ async function loadSuggestionContext({ date } = {}) {
     recentlyPlanned,
     incompleteRecipeIds,
   ] = await Promise.all([
-    supabase
+    selectWithExtraColumns((extraColumns) => supabase
       .from('recipes')
-      .select('id,title,image_url,months,created_at,recipe_categories(category_id,categories(id,name,color))'),
+      .select(`${extraColumns}id,title,image_url,months,created_at,recipe_categories(category_id,categories(id,name,color))`)),
     getCookHistoryMap(),
     getRecentCategoryIds(),
     getCategoryMap(),
@@ -277,17 +226,19 @@ async function loadSuggestionContext({ date } = {}) {
   };
 }
 
-// Liste (paginee, "infinie") des plats de saison, triee de la plus a la moins
-// populaire, sans ceux au menu la semaine precedente ou la semaine de reference.
-// Les exclusions sont faites avant la pagination.
-async function getSeasonalSuggestions({ page = 1, limit = 10, date } = {}) {
+// Liste (paginee) des plats de saison a la date du repas, sans ceux au menu la semaine
+// d'avant, la meme semaine ou celle d'apres. Les exclusions sont faites avant la pagination.
+// dishType : 'plat-complet', 'accompagnement' (tout le reste : accompagnements, soupes et
+// plats sans type), ou rien pour les deux, plats complets d'abord. Ordre : suggestionRanking.js.
+async function getSeasonalSuggestions({ page = 1, limit = 10, date, dishType } = {}) {
   const context = await loadSuggestionContext({ date });
 
   const candidates = context.recipes
     .filter((recipe) => !getExclusionReason(recipe, context))
-    .map((recipe) => evaluateRecipe(recipe, context));
+    .map((recipe) => toCandidate(recipe, context))
+    .filter((candidate) => !dishType || candidate.isCompleteDish === (dishType === COMPLETE_DISH));
 
-  const ordered = orderByPopularityWithDiversity(candidates);
+  const ordered = rankSuggestions(candidates, context);
 
   const offset = (page - 1) * limit;
   const pageItems = ordered.slice(offset, offset + limit);

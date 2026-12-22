@@ -37,9 +37,9 @@ async function countFavoriteRecipes() {
   return count || 0;
 }
 
-// Meme liste que GET /api/recipes/suggestions pour la semaine en cours
+// Plats complets de GET /api/recipes/suggestions pour la semaine en cours
 async function countSuggestions() {
-  const { total } = await getSeasonalSuggestions({ page: 1, limit: 1 });
+  const { total } = await getSeasonalSuggestions({ page: 1, limit: 1, dishType: 'plat-complet' });
   return total;
 }
 

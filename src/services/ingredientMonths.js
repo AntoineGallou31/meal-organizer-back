@@ -7,17 +7,19 @@ const INGREDIENT_MONTHS = {
   'artichaut': ['Mai', 'Juin', 'Juillet', 'Août'],
   'aubergine': ['Juin', 'Juillet', 'Août', 'Septembre'],
   'betterave': ['Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre'],
+  'blette': ['Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre'],
   'brocoli': ['Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février', 'Mars'],
+  'butternut': ['Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février'],
   'carotte': ['Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier'],
   'celeri': ['Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février'],
   'champignon': ['Septembre', 'Octobre', 'Novembre'],
   'chou-fleur': ['Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février', 'Mars'],
   'chou': ['Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février', 'Mars'],
   'concombre': ['Mai', 'Juin', 'Juillet', 'Août', 'Septembre'],
-  'courge': ['Septembre', 'Octobre', 'Novembre', 'Décembre'],
+  'courge': ['Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février'],
   'courgette': ['Juin', 'Juillet', 'Août', 'Septembre'],
   'endive': ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février', 'Mars'],
-  'epinard': ['Mars', 'Avril', 'Mai', 'Septembre', 'Octobre', 'Novembre'],
+  'epinard': ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Septembre', 'Octobre', 'Novembre', 'Décembre'],
   'fenouil': ['Juin', 'Juillet', 'Août', 'Septembre', 'Octobre'],
   'haricot': ['Juin', 'Juillet', 'Août', 'Septembre'],
   'laitue': ['Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre'],
@@ -29,9 +31,11 @@ const INGREDIENT_MONTHS = {
   'poireau': ['Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février', 'Mars'],
   'poivron': ['Juillet', 'Août', 'Septembre', 'Octobre'],
   'pomme de terre': ['Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre'],
-  'potimarron': ['Septembre', 'Octobre', 'Novembre', 'Décembre'],
-  'potiron': ['Septembre', 'Octobre', 'Novembre', 'Décembre'],
+  'potimarron': ['Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février'],
+  'potiron': ['Septembre', 'Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février'],
   'radis': ['Avril', 'Mai', 'Juin', 'Juillet', 'Août'],
+  'radis noir': ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février', 'Mars'],
+  'roquette': ['Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre'],
   'salsifis': ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février'],
   'tomate': ['Juin', 'Juillet', 'Août', 'Septembre'],
   'topinambour': ['Octobre', 'Novembre', 'Décembre', 'Janvier', 'Février'],
@@ -87,7 +91,7 @@ function buildIngredientRegex(key) {
   const pattern = key
     .split(' ')
     .map((word) => `${escapeRegExp(word)}[sx]?`)
-    .join(' ');
+    .join('[ -]');
   return new RegExp(`\\b${pattern}\\b`);
 }
 
@@ -99,31 +103,12 @@ const NORMALIZED_ENTRIES = Object.entries(INGREDIENT_MONTHS)
   }))
   .sort((a, b) => b.key.length - a.key.length);
 
-function detectMonthsFromIngredients(ingredients = []) {
-  if (!Array.isArray(ingredients) || ingredients.length === 0) return [];
-
-  const monthsSet = new Set();
-
-  for (const rawIngredient of ingredients) {
-    const normalized = normalizeIngredientText(rawIngredient);
-    if (!normalized) continue;
-
-    // Le premier match gagne : les clés sont triées de la plus longue à la
-    // plus courte, pour que "pomme de terre" prime sur "pomme".
-    const match = NORMALIZED_ENTRIES.find(({ regex }) => regex.test(normalized));
-    if (match) {
-      match.months.forEach((month) => monthsSet.add(month));
-    }
-  }
-
-  return [...monthsSet];
-}
-
 // Légumes trouvés toute l'année, ou qui parfument seulement : ils ne fixent pas la saison
 const NOT_SEASONAL = new Set(['oignon', 'pomme de terre', 'citron', 'carotte', 'celeri', 'banane', 'ananas', 'mais', 'grenade', 'raisin', 'chataigne']);
 const PRESERVED = /\b(?:surgelee?s?|conserves?|boites?|sechee?s?|secs?|seche|concentre|coulis|pulpe|puree|concassee?s?|pelee?s?|bouillon|sauce|jus|zeste|vinaigre|huile|sirop|confiture|confite?s?|champignons? de paris|facultati(?:f|ve)s?|haricots? (?:rouges?|blancs?|noirs?)|pois chiches?)\b/;
 
-// Saison d'un plat : les mois où tous ses légumes et fruits frais sont de saison.
+// Saison d'un plat : les mois où tous ses légumes et fruits frais sont de saison
+// ou, s'ils n'ont aucun mois en commun, ceux où le plus d'entre eux le sont.
 // → { months, reason } ; reason explique la déduction sur l'écran de vérification
 function detectSeason(ingredients = []) {
   const found = new Map();
@@ -138,10 +123,12 @@ function detectSeason(ingredients = []) {
   const names = [...found.keys()].join(', ');
   const common = MONTHS.filter((month) => [...found.values()].every((months) => months.includes(month)));
   if (common.length) return { months: common, reason: `Déduite de : ${names}.` };
+  const countInSeason = (month) => [...found.values()].filter((months) => months.includes(month)).length;
+  const best = Math.max(...MONTHS.map(countInSeason));
   return {
-    months: MONTHS.filter((month) => [...found.values()].some((months) => months.includes(month))),
-    reason: `Ces ingrédients n’ont aucun mois en commun : ${names}.`,
+    months: MONTHS.filter((month) => countInSeason(month) === best),
+    reason: `Ces ingrédients n’ont aucun mois en commun : ${names}. Mois où le plus d’entre eux sont de saison.`,
   };
 }
 
-module.exports = { detectMonthsFromIngredients, detectSeason };
+module.exports = { detectSeason };

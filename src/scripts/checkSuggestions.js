@@ -1,4 +1,4 @@
-// Verifie les regles des suggestions (GET /api/recipes/suggestions). Lecture seule.
+// Affiche ce que donnent les regles des suggestions (GET /api/recipes/suggestions). Lecture seule.
 // Usage : node src/scripts/checkSuggestions.js [YYYY-MM-DD]
 //   La date optionnelle remplace "une date de la semaine prochaine" (par defaut : dans 7 jours).
 // Affiche :
@@ -23,6 +23,7 @@ const REASONS = [
   ['sweetTitle', 'titre sucre ou boisson'],
   ['cookedLastWeek', 'faite la semaine derniere'],
   ['plannedThisWeek', 'deja prevue cette semaine'],
+  ['plannedNextWeek', 'deja prevue la semaine suivante'],
   ['outOfSeason', 'hors saison'],
 ];
 
