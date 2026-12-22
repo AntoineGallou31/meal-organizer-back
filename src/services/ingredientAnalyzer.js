@@ -6,6 +6,7 @@
 // recipes.diet_tags et recipes.main_protein. Tout est recalculable.
 const { normalizeFoodName } = require('./foodName');
 const { createDbMatcher } = require('./foodMatchers');
+const { computeMicronutrients } = require('./micronutrients');
 
 // Score minimal d'un candidat de match_food() pour être retenu
 const MATCH_THRESHOLD = 0.45;
@@ -567,6 +568,10 @@ function summarize(rows, foods, servings) {
     per_serving: servingsCount
       ? roundNutrients(Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, value / servingsCount])))
       : null,
+    micronutrients: computeMicronutrients(
+      active.map((row) => ({ grams: row.grams, ciqualCode: foodOf(row)?.ciqual_code })),
+      servingsCount
+    ),
     coverage: round(withGrams / active.length, 2),
     recognized: round(recognized / active.length, 2),
     computed_at: new Date().toISOString(),

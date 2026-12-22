@@ -2,6 +2,8 @@
 // Usage : node src/scripts/checkIngredientReview.js   (code de sortie 1 si un cas échoue)
 const assert = require('node:assert/strict');
 const { analyzeIngredientLines } = require('../services/ingredientAnalyzer');
+const { computeMicronutrients, MICRONUTRIENTS } = require('../services/micronutrients');
+const { foods: MICRONUTRIENT_DATA } = require('./data/micronutrients.json');
 const { createLocalMatcher } = require('../services/foodMatchers');
 const {
   describeRow, isBlocking, getNutritionAlerts, validateCorrections, correctionsToRows,
@@ -55,6 +57,15 @@ const checks = {
   'pâtes sans gluten': async () => {
     const { lines } = await review(['240 g de penne sans gluten', '240 g de spaghetti (sans gluten)', '240 g de spaghetti (sans gluten pour Sophie)']);
     assert.deepEqual(lines.map((line) => line.foodId), [glutenFreePasta.id, glutenFreePasta.id, pasta.id]);
+  },
+  'minéraux et vitamines': async () => {
+    const iron = MICRONUTRIENTS.indexOf('iron_mg');
+    const [code, values] = Object.entries(MICRONUTRIENT_DATA).find(([, candidate]) => candidate[iron] > 0);
+    const half = computeMicronutrients([{ grams: 200, ciqualCode: code }, { grams: 200, ciqualCode: null }], 2).iron_mg;
+    assert.ok(Math.abs(half.value - values[iron]) < 0.01);
+    assert.equal(half.known, 0.5);
+    assert.equal(computeMicronutrients([{ grams: 200, ciqualCode: code }], null), null);
+    assert.equal(computeMicronutrients([{ grams: null, ciqualCode: code }], 2), null);
   },
   'alertes': async () => {
     assert.equal((await review(['240 g de riz'])).alerts.length, 0);

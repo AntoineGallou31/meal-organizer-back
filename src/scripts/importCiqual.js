@@ -340,4 +340,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseCiqualValue, decodeXml, loadCiqual, buildRows, findCiqualDir };
+module.exports = { parseCiqualValue, decodeXml, loadCiqual, buildRows, findCiqualDir, findFile, readRows };

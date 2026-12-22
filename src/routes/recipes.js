@@ -9,7 +9,7 @@ const {
 } = require('../services/categorizer');
 const { detectMonthsFromIngredients } = require('../services/ingredientMonths');
 const { normalizeMonth, normalizeMonths } = require('../services/months');
-const { mapRecipeWithCategories } = require('../services/recipeMapper');
+const { mapRecipeWithCategories, keepMicronutrientsForMeals } = require('../services/recipeMapper');
 const { getCookCountMap, getCookCountForRecipe } = require('../services/recipePopularity');
 const { getSeasonalSuggestions, isValidDateString } = require('../services/recipeRecommendation');
 const { getRecipeStats } = require('../services/recipeStats');
@@ -309,7 +309,7 @@ async function analyzeWithoutSaving(ingredients, servings, { corrections = [], s
   return {
     manualRows,
     analysis: {
-      nutrition,
+      nutrition: keepMicronutrientsForMeals(nutrition, isMeal),
       ingredientsAnalysis: lines,
       alerts: getNutritionAlerts({ nutrition, lines, servings, isMeal }),
     },

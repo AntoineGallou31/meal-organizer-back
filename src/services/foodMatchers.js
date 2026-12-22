@@ -14,7 +14,7 @@
 const { normalizeFoodName } = require('./foodName');
 
 const FOOD_COLUMNS = [
-  'id', 'name', 'subgroup_name',
+  'id', 'ciqual_code', 'name', 'subgroup_name',
   'energy_kcal', 'proteins_g', 'carbs_g', 'sugars_g', 'fat_g', 'fibers_g', 'salt_g',
   'is_meat', 'is_fish', 'is_egg', 'is_dairy', 'is_other_animal', 'is_plant_protein', 'has_gluten',
   'unit_weights', 'density',
