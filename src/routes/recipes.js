@@ -247,7 +247,7 @@ function throwDuplicateImportError(existingRecipe) {
 }
 
 // Titres des pages de contrôle anti-robot : la recette n'a pas été lue
-const BLOCKED_PAGE_TITLE = /just a moment|attention required|access denied|un instant|verifi(?:cation|ez)|captcha|robot|forbidden|403|recette sans titre/;
+const BLOCKED_PAGE_TITLE = /just a moment|you are human|etes humain|attention required|access denied|un instant|verifi(?:cation|ez)|captcha|robot|forbidden|403|recette sans titre/;
 
 // Au-delà, l'écran de vérification s'ouvre avec des champs vides plutôt que de faire attendre
 const PAGE_READ_TIMEOUT_MS = 40000;
@@ -258,6 +258,13 @@ function withTimeout(promise, delay) {
     timer = setTimeout(() => reject(new Error(`Pas de réponse après ${delay / 1000} s`)), delay);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+const MAX_INGREDIENT_LENGTH = 300;
+
+// « 300 gramme(s) pâtes » → « 300 gramme pâtes »
+function removeOptionalPlural(line) {
+  return line.replace(/(\p{L})\((?:s|x|es)\)/giu, '$1');
 }
 
 // Recette lue sur la page, nettoyée. Page illisible ou protégée : `blocked`, champs vides.
@@ -272,9 +279,11 @@ async function readRecipePage(url) {
   }
 
   const fromStructuredData = recipeData.scrapingMeta?.parser === 'JSON-LD';
-  const ingredients = fromStructuredData
+  // Un « ingrédient » très long est en fait tout le texte de la page
+  const ingredients = (fromStructuredData
     ? cleanImportedLines(recipeData.ingredients)
-    : sanitizeImportedIngredients(recipeData.ingredients);
+    : sanitizeImportedIngredients(recipeData.ingredients)
+  ).filter((line) => line.length <= MAX_INGREDIENT_LENGTH).map(removeOptionalPlural);
   const steps = fromStructuredData
     ? cleanImportedLines(recipeData.steps)
     : sanitizeImportedSteps(recipeData.steps);
