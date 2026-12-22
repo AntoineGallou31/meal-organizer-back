@@ -19,7 +19,7 @@ const {
 const { buildProposal } = require('../services/importProposal');
 const { getImportKind, getNonMealKind } = require('../services/mealCategories');
 const { onlyIncompleteRecipes } = require('../services/recipeCompleteness');
-const { analyzeRecipe, analyzeIngredientLines, getDefaultMatcher, toGrams } = require('../services/ingredientAnalyzer');
+const { analyzeRecipe, analyzeIngredientLines, getDefaultMatcher, hasCuratedAlias, toGrams } = require('../services/ingredientAnalyzer');
 const { FOOD_COLUMNS } = require('../services/foodMatchers');
 const {
   isVerifiedColumnMissing,
@@ -345,9 +345,10 @@ async function prepareNutrition(body, ingredients, servings, recipeId = null) {
 }
 
 // Un aliment choisi à la main est retenu pour les prochaines recettes, sauf si ce nom est déjà connu
+// (au singulier ou au pluriel)
 async function rememberFoods(manualRows) {
   const byName = new Map((manualRows || [])
-    .filter((row) => row.food_id && row.name)
+    .filter((row) => row.food_id && row.name && !hasCuratedAlias(row.name))
     .map((row) => [row.name, { alias: row.name, food_id: row.food_id }]));
   if (!byName.size) return;
   const { error } = await supabase.from('food_aliases').upsert([...byName.values()], { onConflict: 'alias', ignoreDuplicates: true });

@@ -67,6 +67,11 @@ const checks = {
     assert.equal(computeMicronutrients([{ grams: 200, ciqualCode: code }], null), null);
     assert.equal(computeMicronutrients([{ grams: null, ciqualCode: code }], 2), null);
   },
+  'alias retenu par erreur': async () => {
+    const wrong = createLocalMatcher({ foods: [rice, squash], aliases: new Map([['lentille', rice.id], ['lentilles', squash.id]]) });
+    const { rows } = await analyzeIngredientLines(['320 g de lentilles'], { servings: 4, matcher: wrong });
+    assert.equal(rows[0].food_id, rice.id);
+  },
   'alertes': async () => {
     assert.equal((await review(['240 g de riz'])).alerts.length, 0);
     assert.match((await review(['1 oignon'])).alerts[0], /très peu/);

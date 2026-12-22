@@ -416,7 +416,8 @@ const ALIAS_SUFFIX = /\s+(?:en poudre|moulue?s?)$/;
 // Noms sans équivalent Ciqual fiable : alias à ciqual_code null dans
 // food-aliases.json. Ils restent « non reconnus » (pas de rapprochement par
 // similarité), pour ne pas poser une étiquette sur une supposition.
-const NO_GUESS = new Set(Object.entries(require('../scripts/data/food-aliases.json'))
+const CURATED_ALIASES = require('../scripts/data/food-aliases.json');
+const NO_GUESS = new Set(Object.entries(CURATED_ALIASES)
   .filter(([, value]) => value.ciqual_code === null)
   .map(([alias]) => alias));
 
@@ -435,6 +436,15 @@ function sortCandidates(list) {
 const GLUTEN_FREE_PASTA = /\b(?:pates|spaghettis?|spaghettinis?|pennes?|tagliatelles?|coquillettes?|fusillis?|macaronis?|linguines?|lasagnes?|farfalles?|rigatonis?|conchiglies?|conchiglionis?|lumaconis?|cannellonis?|orecchiettes?|torsades?|tortis?|capellinis?)\b.*\bsans gluten\b(?! pour\b)/;
 const GLUTEN_FREE_PASTA_ALIASES = ['pates sans gluten', 'tagliatelles sans gluten'];
 
+// Le nom et son singulier. Un alias du fichier passe avant un alias retenu depuis l'app :
+// « amandes », retenu par erreur, ne doit pas cacher « amande ».
+function curatedFirst(name) {
+  const singular = singularize(name);
+  return !(name in CURATED_ALIASES) && singular in CURATED_ALIASES ? [singular, name] : [name, singular];
+}
+
+const hasCuratedAlias = (name) => name in CURATED_ALIASES || singularize(name) in CURATED_ALIASES;
+
 // → { foodId, foodName, score, method: 'alias' | 'similarity' | null, best }
 //   best : meilleur candidat, même sous le seuil (pour les rapports)
 async function matchFood(name, { matcher = getDefaultMatcher(), fullName = null, rawText = '' } = {}) {
@@ -446,7 +456,7 @@ async function matchFood(name, { matcher = getDefaultMatcher(), fullName = null,
   const bases = [fullName, normalized].filter(Boolean);
   const forms = [...new Set(bases.flatMap((base) => {
     const stripped = base.replace(ALIAS_SUFFIX, '');
-    return [base, singularize(base), stripped, singularize(stripped)];
+    return [...curatedFirst(base), ...curatedFirst(stripped)];
   }))];
   // Le texte complet : « spaghetti (sans gluten) » perd ses parenthèses dans le nom
   if (GLUTEN_FREE_PASTA.test(normalizeFoodName(rawText || name))) forms.unshift(...GLUTEN_FREE_PASTA_ALIASES);
@@ -741,5 +751,6 @@ module.exports = {
   analyzeIngredientLines,
   analyzeRecipe,
   getDefaultMatcher,
+  hasCuratedAlias,
   MATCH_THRESHOLD,
 };
