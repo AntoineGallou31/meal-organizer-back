@@ -414,6 +414,72 @@ function parseJsonLd($) {
   return null
 }
 
+// ─── Parsing d'un article de blog ────────────────────────────────────────────
+
+const INGREDIENTS_HEADING = /^(?:les |liste des )?ingr[ée]dients?\b/i;
+const STEPS_HEADING = /^(?:la |les )?(?:pr[ée]parations?|r[ée]alisation|instructions?|[ée]tapes?|recette)\s*:?$/i;
+const SERVINGS_TEXT = /(?:pour|\()\s*(\d{1,2})(?!\s*(?:g|kg|cl|ml|min|h)\b)|(\d{1,2})\s*(?:personnes?|pers\b|parts?|portions?)/i;
+// Fin de la recette dans l'article
+const ARTICLE_END = /^(?:commentaires?|partager|vous aimerez|articles? similaires|(?:photographies et )?textes? non libres|bon app[ée]tit)/i;
+
+// Dans beaucoup de blogs, le h1 est le nom du blog et le titre n'est que dans og:title
+// (« Gratin de cabillaud - Amandine Cooking »).
+function extractPageTitle($) {
+  const h1 = $('h1').first().text().replace(/\s+/g, ' ').trim();
+  const og = String($('meta[property="og:title"]').attr('content') || '').trim();
+  if (!h1) return og || null;
+  const withoutSite = og.endsWith(h1) ? og.slice(0, -h1.length).replace(/[\s\-–—|:]+$/, '') : '';
+  return withoutSite || h1;
+}
+
+// Recette écrite dans le texte : un intertitre « Ingrédients », sa liste, puis
+// « Préparation » et ses étapes, en liste ou en paragraphes.
+function parseArticle($) {
+  const textOf = (el) => $(el).text().replace(/\s+/g, ' ').trim();
+  const elements = $('body').find('h1,h2,h3,h4,h5,h6,p,div,li,strong,b,u,span').toArray();
+  const start = elements.findIndex((el) => {
+    const text = textOf(el);
+    return text.length < 80 && INGREDIENTS_HEADING.test(text);
+  });
+  if (start === -1) return null;
+  const stepsStart = elements.findIndex((el, index) => index > start && STEPS_HEADING.test(textOf(el)));
+  if (stepsStart === -1) return null;
+
+  // Lignes entre deux positions : les éléments de liste, sinon les paragraphes
+  const collect = (from, to) => {
+    const lines = [];
+    const range = elements.slice(from + 1, to);
+    // Seulement les listes du même bloc que l'intertitre, pas les menus de la page
+    const items = range.filter((el) => el.name === 'li' && !$(el).find('li').length
+      && $.contains($(el).parent().parent()[0], elements[from]));
+    if (items.length) return items.map(textOf).filter(Boolean);
+    for (const el of range) {
+      if (!['p', 'div'].includes(el.name) || $(el).find('p,div').length) continue;
+      const html = String($(el).html() || '').split(/<br\s*\/?>/i).map(htmlToText).filter(Boolean);
+      if (html.some((line) => ARTICLE_END.test(line))) break;
+      lines.push(...html);
+    }
+    return lines.filter((line) => !INGREDIENTS_HEADING.test(line) && !STEPS_HEADING.test(line));
+  };
+
+  const ingredients = collect(start, stepsStart);
+  const steps = collect(stepsStart, elements.length);
+  if (!ingredients.length || !steps.length || ingredients.length > 50 || steps.length > 40) return null;
+
+  // « Ingrédients : (pour 4 personnes) » : le nombre peut être à côté de l'intertitre
+  const headings = [elements[start], ...$(elements[start]).parents().toArray()].map(textOf).filter((text) => text.length < 120);
+  const servings = headings.map((text) => text.match(SERVINGS_TEXT)).find(Boolean);
+
+  return {
+    title: extractPageTitle($),
+    imageUrl: $('meta[property="og:image"]').attr('content') || null,
+    prepTime: null,
+    servings: servings ? Number(servings[1] || servings[2]) : null,
+    ingredients,
+    steps,
+  };
+}
+
 // ─── Parsing heuristique CSS ─────────────────────────────────────────────────
 
 function parseHeuristic($) {
@@ -470,7 +536,7 @@ function parseHeuristic($) {
   if (ingredients.length === 0 && steps.length === 0) return null
 
   return {
-    title: $('h1').first().text().trim() || $('title').text().trim() || null,
+    title: extractPageTitle($) || $('title').text().trim() || null,
     imageUrl: $('meta[property="og:image"]').attr('content') || null,
     prepTime: null,
     servings: null,
@@ -494,6 +560,7 @@ async function scrapeRecipe(rawUrl) {
 
   const parsers = [
     { name: 'JSON-LD', fn: parseJsonLd },
+    { name: 'Article', fn: parseArticle },
     { name: 'Heuristic', fn: parseHeuristic },
   ]
 
@@ -515,7 +582,7 @@ async function scrapeRecipe(rawUrl) {
   }
 
   if (!result) {
-    const fallbackTitle = $('h1').first().text().trim() || null
+    const fallbackTitle = extractPageTitle($)
     const fallbackImage = toAbsoluteImageUrl($('meta[property="og:image"]').attr('content') || null, url)
     console.log(`[scraper] No parser matched. method=${method} title=${String(fallbackTitle)}`)
 
@@ -547,7 +614,7 @@ async function scrapeRecipe(rawUrl) {
 
   return {
     ...result,
-    title: result.title || $('h1').first().text().trim() || 'Recette sans titre',
+    title: result.title || extractPageTitle($) || 'Recette sans titre',
     imageUrl: toAbsoluteImageUrl(result.imageUrl, url)
       || toAbsoluteImageUrl($('meta[property="og:image"]').attr('content') || null, url)
       || await fetchOgImage(url)
@@ -563,4 +630,4 @@ async function scrapeRecipe(rawUrl) {
   }
 }
 
-module.exports = { scrapeRecipe }
+module.exports = { scrapeRecipe, parseArticle }

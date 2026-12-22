@@ -205,7 +205,7 @@ function withGrams(line, grams) {
 }
 
 const insertBeforeDetails = (line, addition) => {
-  const cut = line.search(/\s*[,(]/);
+  const cut = line.search(/\s*(?:,(?!\d)|\()/);
   return cut > 0 ? `${line.slice(0, cut)} ${addition}${line.slice(cut)}` : `${line} ${addition}`;
 };
 
@@ -348,9 +348,12 @@ function applyDoses(items) {
   const share = animals.reduce((sum, item) => sum + (item.grams || 0) / doseOf(item), 0);
   if (share >= MIN_SHARE_TO_ADJUST) {
     for (const item of animals.filter((candidate) => candidate.grams)) {
-      const next = item.grams / share;
+      let next = item.grams / share;
       if (Math.abs(next - item.grams) < 15) continue;
       const slices = item.protein === 'porc' && /tranches?/i.test(item.text) && HAM_SLICES.test(normalizeFoodName(item.text));
+      // Le jambon se compte en tranches : 2 par personne, quel que soit leur poids
+      const count = slices && animals.length === 1 ? parseAmount(item.text.match(/^\d+(?=\s*tranches?)/i)?.[0] ?? '') : 0;
+      if (count) next = (item.grams * 2 * HOUSEHOLD_SERVINGS) / count;
       const text = slices ? scaleLine(item.text, next / item.grams) : withGrams(item.text, roundTo(next, 10));
       note(item.text, text);
       item.text = text;
@@ -390,7 +393,8 @@ function applyDoses(items) {
     }
   }
 
-  return { lines: classified.filter((item) => !item.removed).map((item) => item.text), changes };
+  const kept = classified.filter((item) => !item.removed);
+  return { lines: kept.map((item) => item.text), weights: kept.map((item) => item.grams ?? null), changes };
 }
 
 // ---------- Proposition complète ----------
@@ -478,6 +482,12 @@ async function buildProposal(site, { kind, getGrams }) {
   if (!siteServings) checks.servings = 'Portions introuvables sur le site : comptées pour 4, à contrôler.';
   checks.dishType = 'Déduit des doses de féculents, protéines et légumes.';
   checks.proteinCategory = 'Déduite de la dose la plus élevée ; vide si la dose n’est pas atteinte.';
+
+  // Sans poids, une viande ou un féculent n'est pas compté dans les doses
+  const unknown = dosed.lines.filter((line, index) => dosed.weights[index] === null && classifyIngredient(line).role);
+  if (unknown.length) {
+    warnings.push(`Quantité inconnue, à écrire en grammes pour que les doses et la nutrition soient justes : ${unknown.join(' ; ')}.`);
+  }
 
   return {
     months: season.months,

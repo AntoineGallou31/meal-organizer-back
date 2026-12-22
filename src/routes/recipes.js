@@ -249,11 +249,22 @@ function throwDuplicateImportError(existingRecipe) {
 // Titres des pages de contrôle anti-robot : la recette n'a pas été lue
 const BLOCKED_PAGE_TITLE = /just a moment|attention required|access denied|un instant|verifi(?:cation|ez)|captcha|robot|forbidden|403|recette sans titre/;
 
+// Au-delà, l'écran de vérification s'ouvre avec des champs vides plutôt que de faire attendre
+const PAGE_READ_TIMEOUT_MS = 40000;
+
+function withTimeout(promise, delay) {
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Pas de réponse après ${delay / 1000} s`)), delay);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 // Recette lue sur la page, nettoyée. Page illisible ou protégée : `blocked`, champs vides.
 async function readRecipePage(url) {
   let recipeData;
   try {
-    recipeData = normalizeImportedRecipeData(await scrapeRecipe(url));
+    recipeData = normalizeImportedRecipeData(await withTimeout(scrapeRecipe(url), PAGE_READ_TIMEOUT_MS));
   } catch (error) {
     if (error instanceof APIError) throw error;
     console.error(`[import] Page illisible : ${url}`, error.message);

@@ -1,6 +1,8 @@
 // Vérifie les règles du foyer appliquées à l'import (doses, exclusions, sans gluten, type de plat).
 // Usage : node src/scripts/checkImportProposal.js   (code de sortie 1 si un cas échoue)
 const assert = require('node:assert/strict');
+const cheerio = require('cheerio');
+const { parseArticle } = require('../services/scraper');
 const { buildProposal, adaptLine, scaleLine, assessGluten } = require('../services/importProposal');
 const { parseIngredientLine } = require('../services/ingredientAnalyzer');
 const { getImportKind } = require('../services/mealCategories');
@@ -33,6 +35,7 @@ const checks = {
     assert.equal(adaptLine('30 g de farine de blé').line, '30 g de farine sans gluten');
     assert.equal(adaptLine('30 g de farine de riz').line, '30 g de farine de riz');
     assert.equal(adaptLine('240 g de crozets').line, '240 g de crozets');
+    assert.equal(adaptLine('1,5 l de bouillon de légumes, chaud').line, '1,5 l de bouillon de légumes sans gluten, chaud');
     assert.equal(adaptLine('1 cube de bouillon de légumes').line, '1 cube de bouillon de légumes sans gluten');
   },
   'gluten restant': () => {
@@ -68,6 +71,23 @@ const checks = {
     assert.deepEqual(household.completeWith, ['proteine']);
     assert.equal(household.proteinCategory, null);
     assert.equal(household.ingredients.length, 3);
+  },
+  'jambon en tranches, quantité inconnue': async () => {
+    const { household, warnings } = await propose(['6 tranches de jambon blanc', '4 courgettes', 'Crevettes roses']);
+    assert.equal(household.ingredients[0], '8 tranches de jambon blanc');
+    assert.match(warnings[0], /Crevettes roses/);
+  },
+  'recette écrite dans un article de blog': () => {
+    const article = (steps) => cheerio.load(`<head><meta property="og:title" content="Gratin de cabillaud - Mon Blog"></head><body>
+      <h1>Mon Blog</h1><ul><li>Accueil</li></ul><div class="a"><div><span><u><strong>Ingrédients:</strong></u> (pour 6 personnes)</span></div>
+      <ul><li><div><span>500g de cabillaud</span></div></li><li>3 poireaux</li></ul><div><strong>Préparation:</strong></div>${steps}</div>
+      <div><ul><li>Contact</li></ul></div></body>`);
+    const expected = { title: 'Gratin de cabillaud', servings: 6, ingredients: ['500g de cabillaud', '3 poireaux'], steps: ['Émincer.', 'Enfourner 25 min.'] };
+    for (const steps of ['<ol><li>Émincer.</li><li>Enfourner 25 min.</li></ol>', '<p>Émincer.<br>Enfourner 25 min.</p><p>Bon appétit !</p>']) {
+      const { title, servings, ingredients, steps: found } = parseArticle(article(steps));
+      assert.deepEqual({ title, servings, ingredients }, { title: expected.title, servings: 6, ingredients: expected.ingredients });
+      assert.deepEqual(found.slice(0, 2), expected.steps);
+    }
   },
   'dessert et soupe': async () => {
     const dessert = await propose(['200 g de farine', '1 citron'], { kind: 'autre', servings: 6 });
