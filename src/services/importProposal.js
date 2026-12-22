@@ -227,6 +227,15 @@ function adaptLine(line) {
     return { line: null, change: `Retiré (alcool) : ${line}`, stepWord: text.match(ALCOHOL)[0] };
   }
 
+  // « Huile d'olive », « 1 filet d'huile », « Beurre » : sans quantité, rien ne peut être calculé
+  const oil = line.match(/^(?:(?:1|un|une|un peu|du|de l['’])\s*)?(?:(?:petit\s+)?filet\s+d['’]\s*)?(huile\b[^,;/]*)$/i);
+  if (oil && !/\d/.test(oil[1]) && !/\bfriture\b/.test(text)) {
+    return { line: `1 c. à soupe d'${oil[1].charAt(0).toLowerCase()}${oil[1].slice(1)}`, change: `Quantité proposée : 1 c. à soupe pour « ${line} »`, noScale: true };
+  }
+  if (/^(?:un peu de |du )?beurre(?: doux| demi-sel)?$/i.test(line)) {
+    return { line: `10 g de ${line.replace(/^(?:un peu de |du )/i, '').toLowerCase()}`, change: `Quantité proposée : 10 g pour « ${line} »`, noScale: true };
+  }
+
   let result = line;
   const changes = [];
   if (SOY_SAUCE.test(text)) {
@@ -424,13 +433,16 @@ function adaptLines(ingredients) {
   const lines = [];
   const changes = [];
   const removedWords = [];
+  // Quantités proposées pour le plat entier : elles ne suivent pas le nombre de portions
+  const fixedLines = new Set();
   for (const ingredient of ingredients) {
-    const { line, change, stepWord } = adaptLine(ingredient);
+    const { line, change, stepWord, noScale } = adaptLine(ingredient);
+    if (noScale) fixedLines.add(line);
     if (change) changes.push(change);
     if (stepWord) removedWords.push(stepWord);
     if (line) lines.push(line);
   }
-  return { lines, changes, removedWords };
+  return { lines, changes, removedWords, fixedLines };
 }
 
 const NO_MEAL_FIELDS = { dishType: null, completeWith: [], proteinCategory: null };
@@ -474,7 +486,7 @@ async function buildProposal(site, { kind, getGrams }) {
     return { servings, ingredients: lines, changes, dishType, completeWith, proteinCategory, ...assessGluten(lines) };
   };
 
-  const scaled = adapted.lines.map((line) => scaleLine(line, HOUSEHOLD_SERVINGS / (siteServings || HOUSEHOLD_SERVINGS)));
+  const scaled = adapted.lines.map((line) => (adapted.fixedLines.has(line) ? line : scaleLine(line, HOUSEHOLD_SERVINGS / (siteServings || HOUSEHOLD_SERVINGS))));
   const grams = await getGrams(scaled);
   const dosed = applyDoses(scaled.map((text, index) => ({ text, grams: grams[index] })));
   const scaling = siteServings && siteServings !== HOUSEHOLD_SERVINGS

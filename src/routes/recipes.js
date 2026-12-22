@@ -13,6 +13,9 @@ const { mapRecipeWithCategories } = require('../services/recipeMapper');
 const { getCookCountMap, getCookCountForRecipe } = require('../services/recipePopularity');
 const { getSeasonalSuggestions, isValidDateString } = require('../services/recipeRecommendation');
 const { getRecipeStats } = require('../services/recipeStats');
+const {
+  describeRow, isBlocking, getNutritionAlerts, validateCorrections, correctionsToRows,
+} = require('../services/ingredientReview');
 const { buildProposal } = require('../services/importProposal');
 const { getImportKind, getNonMealKind } = require('../services/mealCategories');
 const { onlyIncompleteRecipes } = require('../services/recipeCompleteness');
@@ -43,36 +46,27 @@ const MAX_REANALYZED_RECIPES = 40;
 const REANALYZE_CONCURRENCY = 4;
 
 // L'analyse nutritionnelle ne doit jamais faire échouer un enregistrement
-async function analyzeSafely(recipeId, endpoint) {
+async function analyzeSafely(recipeId, endpoint, manualRows = null) {
   try {
-    await analyzeRecipe(recipeId);
+    await analyzeRecipe(recipeId, { manualRows });
   } catch (error) {
     console.error(`[nutrition] Analyse impossible pour la recette ${recipeId} (${endpoint}) :`, error.message || error);
   }
 }
 
-// [{ position, rawText, foodId, foodName, grams, status, matchScore, matchMethod }]
+// Lignes au format de describeRow (ingredientReview.js)
 // Liste vide si la recette n'a pas encore été analysée (ou si la table n'existe pas encore).
 async function fetchIngredientsAnalysis(recipeId) {
   const { data, error } = await supabase
     .from('recipe_ingredients')
-    .select('position,raw_text,food_id,grams,status,match_score,match_method,foods(name)')
+    .select('position,raw_text,quantity,unit,food_id,grams,status,match_score,match_method,foods(name,energy_kcal,unit_weights,density)')
     .eq('recipe_id', recipeId)
     .order('position', { ascending: true });
   if (error) {
     console.error(`[nutrition] Lecture de l'analyse impossible pour la recette ${recipeId} :`, error.message);
     return [];
   }
-  return (data || []).map((row) => ({
-    position: row.position,
-    rawText: row.raw_text,
-    foodId: row.food_id ?? null,
-    foodName: row.foods?.name ?? null,
-    grams: row.grams ?? null,
-    status: row.status,
-    matchScore: row.match_score ?? null,
-    matchMethod: row.match_method ?? null,
-  }));
+  return (data || []).map((row) => describeRow(row, row.foods));
 }
 
 // Radicaux de verbes de cuisine, comparés en début de mot sur un texte sans accents :
@@ -305,22 +299,60 @@ async function readRecipePage(url) {
   };
 }
 
-// Analyse nutritionnelle d'une liste d'ingrédients, au format des fiches, sans rien enregistrer
-async function analyzeWithoutSaving(ingredients, servings) {
-  const { rows, foods, nutrition } = await analyzeIngredientLines(ingredients, { servings });
+// Analyse nutritionnelle d'une liste d'ingrédients, au format des fiches, sans rien enregistrer.
+// manualRows : lignes corrigées à la main, à enregistrer avec la recette.
+async function analyzeWithoutSaving(ingredients, servings, { corrections = [], savedRows = [], isMeal = true } = {}) {
+  const matcher = getDefaultMatcher();
+  const manualRows = await correctionsToRows(corrections, ingredients, matcher);
+  const { rows, foods, nutrition } = await analyzeIngredientLines(ingredients, { servings, previousRows: [...manualRows, ...savedRows], matcher });
+  const lines = rows.map((row) => describeRow(row, foods.get(row.food_id)));
   return {
-    nutrition,
-    ingredientsAnalysis: rows.map((row) => ({
-      position: row.position,
-      rawText: row.raw_text,
-      foodId: row.food_id ?? null,
-      foodName: foods.get(row.food_id)?.name ?? null,
-      grams: row.grams ?? null,
-      status: row.status,
-      matchScore: row.match_score ?? null,
-      matchMethod: row.match_method ?? null,
-    })),
+    manualRows,
+    analysis: {
+      nutrition,
+      ingredientsAnalysis: lines,
+      alerts: getNutritionAlerts({ nutrition, lines, servings, isMeal }),
+    },
   };
+}
+
+// Lignes corrigées à la main à enregistrer (null si l'app n'en envoie pas). Avec
+// checkNutrition, refuse une recette dont un ingrédient n'a pas d'aliment ou de poids.
+async function prepareNutrition(body, ingredients, servings, recipeId = null) {
+  const corrections = body?.ingredientCorrections;
+  if (corrections === undefined && body?.checkNutrition !== true) return null;
+  const invalid = corrections === undefined ? null : validateCorrections(corrections);
+  if (invalid) throw new APIError(invalid, 400, 'INVALID_INGREDIENT_CORRECTION');
+
+  // Sans liste de corrections, celles déjà enregistrées pour la recette restent valables
+  let savedRows = [];
+  if (corrections === undefined && recipeId) {
+    const { data, error } = await supabase
+      .from('recipe_ingredients')
+      .select('position,raw_text,quantity,unit,name,food_id,match_method,match_score,grams,status')
+      .eq('recipe_id', recipeId);
+    if (error) throw error;
+    savedRows = data || [];
+  }
+
+  const { manualRows, analysis } = await analyzeWithoutSaving(ingredients || [], servings, { corrections: corrections ?? [], savedRows });
+  const blocking = analysis.ingredientsAnalysis.filter(isBlocking);
+  if (body.checkNutrition === true && blocking.length) {
+    const list = blocking.map((line) => `${line.rawText} (${line.issue === 'food' ? 'aliment non reconnu' : 'poids inconnu'})`);
+    throw new APIError(`Nutrition incomplète, à corriger avant d'enregistrer : ${list.join(' ; ')}`, 422, 'NUTRITION_INCOMPLETE');
+  }
+  return corrections === undefined ? null : manualRows;
+}
+
+// Un aliment choisi à la main est retenu pour les prochaines recettes, sauf si ce nom est déjà connu
+async function rememberFoods(manualRows) {
+  const byName = new Map((manualRows || [])
+    .filter((row) => row.food_id && row.name)
+    .map((row) => [row.name, { alias: row.name, food_id: row.food_id }]));
+  if (!byName.size) return;
+  const { error } = await supabase.from('food_aliases').upsert([...byName.values()], { onConflict: 'alias', ignoreDuplicates: true });
+  if (error) console.error('[nutrition] Aliments non retenus :', error.message);
+  else getDefaultMatcher().invalidate();
 }
 
 async function buildImportPreview(url) {
@@ -359,7 +391,7 @@ async function buildImportPreview(url) {
     checks: { ...checks, category: category ? 'Déduite du titre.' : 'Non reconnue : à choisir.' },
     warnings,
     missingFields: [...getMissingImportFields({ ...page, ingredients: household.ingredients }), ...(household.servings ? [] : ['servings']), ...(category ? [] : ['category'])],
-    ...(await analyzeWithoutSaving(household.ingredients, household.servings)),
+    ...(await analyzeWithoutSaving(household.ingredients, household.servings, { isMeal: kind === 'plat' })).analysis,
   };
 }
 
@@ -827,6 +859,8 @@ router.post('/recipes', async (req, res) => {
       return res.status(400).json({ error: 'categoryIds doit etre un tableau de UUID valides' });
     }
 
+    const manualRows = await prepareNutrition(req.body, payload.ingredients, payload.servings);
+
     const { data, error } = await supabase
       .from('recipes')
       .insert([payload])
@@ -859,7 +893,8 @@ router.post('/recipes', async (req, res) => {
       confident = detection.confident;
     }
 
-    await analyzeSafely(data.id, 'POST /api/recipes');
+    await rememberFoods(manualRows);
+    await analyzeSafely(data.id, 'POST /api/recipes', manualRows);
 
     const withCategories = await fetchRecipeWithCategoriesById(data.id);
 
@@ -907,16 +942,23 @@ router.post('/recipes/import', (_req, res) => {
   });
 });
 
-// POST /api/recipes/analyze { ingredients, servings } : valeurs nutritionnelles, sans rien enregistrer
+// POST /api/recipes/analyze { ingredients, servings, ingredientCorrections, isMeal } : valeurs nutritionnelles, sans rien enregistrer
 router.post('/recipes/analyze', async (req, res) => {
-  const { ingredients, servings } = req.body ?? {};
+  const { ingredients, servings, ingredientCorrections = [], isMeal = true } = req.body ?? {};
   if (!Array.isArray(ingredients) || ingredients.length > 100 || ingredients.some((line) => typeof line !== 'string')) {
     return res.status(400).json({ error: 'ingredients doit être une liste de textes (100 au maximum)', field: 'ingredients' });
   }
 
+  const invalid = validateCorrections(ingredientCorrections);
+  if (invalid) return res.status(400).json({ error: invalid, field: 'ingredientCorrections' });
+
   try {
     const lines = ingredients.map((line) => line.trim()).filter(Boolean);
-    res.json(await analyzeWithoutSaving(lines, Number.isInteger(servings) && servings > 0 ? servings : null));
+    const { analysis } = await analyzeWithoutSaving(lines, Number.isInteger(servings) && servings > 0 ? servings : null, {
+      corrections: ingredientCorrections,
+      isMeal: isMeal !== false,
+    });
+    res.json(analysis);
   } catch (error) {
     handleError(error, res, { endpoint: 'POST /api/recipes/analyze' });
   }
@@ -928,16 +970,27 @@ router.put('/recipes/:id', validateUUID('id'), async (req, res) => {
     const payload = normalizeRecipePayload(req.body, { partial: true });
     const validationError = validateRecipePayload(payload, { partial: true });
     if (validationError) return res.status(400).json(validationError);
-    if (Object.keys(payload).length === 0) {
+    const hasCorrections = req.body?.ingredientCorrections !== undefined;
+    if (Object.keys(payload).length === 0 && !hasCorrections) {
       return res.status(400).json({ error: 'Aucun champ à mettre à jour' });
     }
 
-    const { data, error } = await supabase
-      .from('recipes')
-      .update(payload)
-      .eq('id', req.params.id)
-      .select('id')
-      .single();
+    let manualRows = null;
+    if (hasCorrections || (req.body?.checkNutrition === true && payload.ingredients !== undefined)) {
+      const { data: current, error: currentError } = await supabase
+        .from('recipes')
+        .select('ingredients,servings')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (currentError) throw currentError;
+      if (!current) throw new APIError('Recette non trouvée avec cet ID', 404, 'RECIPE_NOT_FOUND');
+      manualRows = await prepareNutrition(req.body, payload.ingredients ?? current.ingredients, payload.servings ?? current.servings, req.params.id);
+    }
+
+    const changes = Object.keys(payload).length > 0;
+    const { data, error } = changes
+      ? await supabase.from('recipes').update(payload).eq('id', req.params.id).select('id').single()
+      : { data: { id: req.params.id }, error: null };
     if (isVerifiedColumnMissing(error)) {
       throw new APIError('La colonne verified_at manque : exécuter src/scripts/sql/verified.sql', 503, 'VERIFIED_COLUMN_MISSING');
     }
@@ -948,8 +1001,9 @@ router.put('/recipes/:id', validateUUID('id'), async (req, res) => {
       throw new APIError('Recette non trouvée avec cet ID', 404, 'RECIPE_NOT_FOUND');
     }
 
-    if (payload.ingredients !== undefined || payload.servings !== undefined) {
-      await analyzeSafely(data.id, 'PUT /api/recipes/:id');
+    if (payload.ingredients !== undefined || payload.servings !== undefined || manualRows) {
+      await rememberFoods(manualRows);
+      await analyzeSafely(data.id, 'PUT /api/recipes/:id', manualRows);
     }
 
     const withCategories = await fetchRecipeWithCategoriesById(data.id);

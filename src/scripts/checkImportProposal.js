@@ -37,6 +37,9 @@ const checks = {
     assert.equal(adaptLine('240 g de crozets').line, '240 g de crozets');
     assert.equal(adaptLine('1,5 l de bouillon de légumes, chaud').line, '1,5 l de bouillon de légumes sans gluten, chaud');
     assert.equal(adaptLine('30 g de fromage à pâte pressée').line, '30 g de fromage à pâte pressée');
+    assert.equal(adaptLine("Huile d'olive").line, "1 c. à soupe d'huile d'olive");
+    assert.equal(adaptLine("1 filet d'huile d'olive").line, "1 c. à soupe d'huile d'olive");
+    assert.equal(adaptLine("Huile d'olive, sel, poivre").line, "Huile d'olive, sel, poivre");
     assert.equal(adaptLine('1 cube de bouillon de légumes').line, '1 cube de bouillon de légumes sans gluten');
   },
   'gluten restant': () => {

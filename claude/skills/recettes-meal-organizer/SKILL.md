@@ -17,6 +17,7 @@ Si les outils `search_recipes`, `get_recipe`, `list_categories`, `create_recipe`
 | `get_recipe` | Lire une recette complète |
 | `list_categories` | Catégories et leur identifiant |
 | `import_recipe` | Lire le lien d'un site et proposer une fiche ; n'enregistre rien |
+| `search_foods` | Chercher un aliment Ciqual, pour corriger le calcul nutritionnel |
 | `create_recipe` | Créer une recette saisie à la main |
 | `update_recipe` | Modifier une recette existante |
 
@@ -31,6 +32,7 @@ Si les outils `search_recipes`, `get_recipe`, `list_categories`, `create_recipe`
     - `steps` : une étape par entrée, sans numéro, comme sur le site. Corriger seulement celles qui citent un ingrédient retiré, avec l'accord d'Antoine.
     - Obligatoires : titre, portions, ingrédients, étapes, catégorie, et pour un plat le type, le gluten, et la protéine d'un plat complet. Pas de type ni de protéine pour les desserts, soupes et apéritifs.
     - `months` : mois de saison avec les accents, première lettre majuscule : Janvier, Février, Mars, Avril, Mai, Juin, Juillet, Août, Septembre, Octobre, Novembre, Décembre.
+    - Nutrition : chaque ingrédient compté doit avoir un aliment et un poids, sinon l'ajout est refusé. Pour les lignes de `nutritionToCheck`, écrire les grammes dans le texte (« 3 coings (~600 g) » si le poids est estimé), ou envoyer `ingredientCorrections`. Ne jamais inventer un poids sans dire qu'il est estimé. Montrer les alertes (`alerts`).
     - Catégorie : identifiant pris dans `list_categories`.
 4. **Confirmer.** Après la création, donner en une ou deux lignes le titre, la catégorie retenue, les portions et les mois.
 

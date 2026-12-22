@@ -12,7 +12,8 @@
     "check:weeks": "node src/scripts/checkIsoWeeks.js",
     "check:categorizer": "node src/scripts/checkCategorizer.js",
     "check:parser": "node src/scripts/checkIngredientParser.js",
-    "check:import": "node src/scripts/checkImportProposal.js"
+    "check:import": "node src/scripts/checkImportProposal.js",
+    "check:nutrition": "node src/scripts/checkIngredientReview.js"
   },
   "keywords": [],
   "author": "",

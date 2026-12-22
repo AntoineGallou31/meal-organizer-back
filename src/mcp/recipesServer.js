@@ -25,6 +25,12 @@ const recipeFields = {
   proteinCategory: z.enum(PROTEIN_CATEGORIES).nullable().describe('Protéine principale, une seule ; oeufs plutôt que produits laitiers, fruits-de-mer pour crevettes, moules, etc. ; null : non précisée. Pour un accompagnement, seulement s\'il apporte déjà la dose de protéines.'),
   containsGluten: z.boolean().nullable().describe('true : contient du gluten ; false : n\'en contient pas (pâtes sans gluten comprises) ; null : non précisé.'),
   glutenFreeVariant: z.string().nullable().describe('Seulement si la recette contient du gluten : ce qu\'il faut remplacer pour une version sans gluten.'),
+  ingredientCorrections: z.array(z.object({
+    rawText: z.string().describe('Texte exact de la ligne d\'ingrédient.'),
+    foodId: uuidSchema.optional().describe('Aliment à utiliser (voir search_foods).'),
+    grams: z.number().min(0).optional().describe('Poids total de la ligne, en grammes.'),
+    ignored: z.literal(true).optional().describe('Ne pas compter cette ligne.'),
+  })).describe('Corrections du calcul nutritionnel : aliment et poids des lignes non reconnues ou sans poids. Les autres lignes ne changent pas.'),
   categoryIds: z.array(uuidSchema).describe('Identifiants de catégories (voir list_categories).'),
 };
 
@@ -120,9 +126,17 @@ function createRecipesServer(callApi) {
     })));
   }));
 
+  server.registerTool('search_foods', {
+    title: 'Chercher un aliment',
+    description: 'Cherche un aliment de la table Ciqual (valeurs pour 100 g), pour corriger une ligne avec ingredientCorrections.',
+    inputSchema: { search: z.string().min(2) },
+    annotations: { readOnlyHint: true },
+  }, safe(async ({ search }) => toolResult((await call('GET', `/api/foods?${new URLSearchParams({ search })}`))
+    .map(({ id, name, per100g }) => ({ id, name, kcalPer100g: per100g.kcal })))));
+
   server.registerTool('create_recipe', {
     title: 'Ajouter une recette',
-    description: 'Crée une recette saisie à la main. Sans categoryIds, la catégorie est détectée depuis le titre. Pour une recette venant d\'un site, lire d\'abord la page avec import_recipe et attendre l\'accord d\'Antoine.',
+    description: 'Crée une recette saisie à la main. Sans categoryIds, la catégorie est détectée depuis le titre. Pour une recette venant d\'un site, lire d\'abord la page avec import_recipe et attendre l\'accord d\'Antoine. Refusée si un ingrédient n\'a pas d\'aliment reconnu ou pas de poids : préciser les grammes dans le texte, ou utiliser ingredientCorrections.',
     inputSchema: {
       title: z.string().min(1),
       verified: z.boolean().optional().describe('true : seulement si Antoine a contrôlé la fiche et donné son accord.'),
@@ -130,7 +144,7 @@ function createRecipesServer(callApi) {
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
   }, safe(async (args) => {
-    const recipe = await call('POST', '/api/recipes', args);
+    const recipe = await call('POST', '/api/recipes', { ...args, checkNutrition: true });
     return toolResult({ created: true, ...compactRecipe(recipe) });
   }));
 
@@ -143,6 +157,9 @@ function createRecipesServer(callApi) {
     const { status, data } = await callApi('POST', '/api/recipes/import/preview', { url });
     if (status === 200) {
       const { ingredientsAnalysis, nonMealCategories, ...preview } = data;
+      // Lignes sans aliment ou sans poids (bloquantes), ou dont l'aliment est à confirmer
+      preview.nutritionToCheck = ingredientsAnalysis.filter((line) => line.issue)
+        .map(({ rawText, foodName, grams, issue }) => ({ rawText, foodName, grams, issue }));
       return toolResult({
         nextStep: 'Rien n\'est enregistré. Montrer cette proposition à Antoine et attendre son accord avant create_recipe (verified=true).',
         ...preview,
@@ -168,8 +185,17 @@ function createRecipesServer(callApi) {
     if (Object.keys(fields).length === 0 && categoryIds === undefined) {
       return toolError('Aucun champ à modifier.');
     }
+    if (fields.ingredientCorrections) {
+      // L'API remplace toute la liste : on garde les corrections déjà faites sur les autres lignes
+      const { ingredientsAnalysis = [] } = await call('GET', `/api/recipes/${id}`);
+      const given = new Set(fields.ingredientCorrections.map((item) => item.rawText.trim()));
+      const saved = ingredientsAnalysis
+        .filter((line) => line.matchMethod === 'manual' && !given.has(line.rawText))
+        .map(({ rawText, status, foodId, grams }) => (status === 'ignored' ? { rawText, ignored: true } : { rawText, foodId, grams }));
+      fields.ingredientCorrections = [...fields.ingredientCorrections, ...saved];
+    }
     if (Object.keys(fields).length > 0) {
-      await call('PUT', `/api/recipes/${id}`, fields);
+      await call('PUT', `/api/recipes/${id}`, { ...fields, checkNutrition: true });
     }
     if (categoryIds !== undefined) {
       if (categoryIds.length === 0) return toolError('Une recette doit garder au moins une catégorie.');

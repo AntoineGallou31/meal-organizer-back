@@ -429,9 +429,14 @@ function sortCandidates(list) {
   return [...list].sort((a, b) => b.score - a.score || a.name.length - b.name.length);
 }
 
+// « fusilli sans gluten », « feuilles de lasagne sans gluten » : la forme des pâtes ne change
+// rien, mais la ressemblance des noms menait parfois à des pâtes de blé ou à de la farine
+const GLUTEN_FREE_PASTA = /\b(?:pates|spaghettis?|spaghettinis?|pennes?|tagliatelles?|coquillettes?|fusillis?|macaronis?|linguines?|lasagnes?|farfalles?|rigatonis?|conchiglies?|conchiglionis?|lumaconis?|cannellonis?|orecchiettes?|torsades?|tortis?|capellinis?)\b.*\bsans gluten\b(?! pour\b)/;
+const GLUTEN_FREE_PASTA_ALIASES = ['pates sans gluten', 'tagliatelles sans gluten'];
+
 // → { foodId, foodName, score, method: 'alias' | 'similarity' | null, best }
 //   best : meilleur candidat, même sous le seuil (pour les rapports)
-async function matchFood(name, { matcher = getDefaultMatcher(), fullName = null } = {}) {
+async function matchFood(name, { matcher = getDefaultMatcher(), fullName = null, rawText = '' } = {}) {
   const normalized = normalizeFoodName(name);
   const none = { foodId: null, foodName: null, score: null, method: null, best: null };
   if (!normalized) return none;
@@ -442,6 +447,8 @@ async function matchFood(name, { matcher = getDefaultMatcher(), fullName = null 
     const stripped = base.replace(ALIAS_SUFFIX, '');
     return [base, singularize(base), stripped, singularize(stripped)];
   }))];
+  // Le texte complet : « spaghetti (sans gluten) » perd ses parenthèses dans le nom
+  if (GLUTEN_FREE_PASTA.test(normalizeFoodName(rawText || name))) forms.unshift(...GLUTEN_FREE_PASTA_ALIASES);
   for (const form of forms) {
     if (NO_GUESS.has(form)) return none;
     const foodId = await matcher.findAlias(form);
@@ -645,7 +652,7 @@ async function analyzeIngredientLines(lines, { servings = null, previousRows = [
     };
     let match = null;
     if (!parsed.ignored) {
-      match = await matchFood(parsed.name, { matcher, fullName: parsed.fullName });
+      match = await matchFood(parsed.name, { matcher, fullName: parsed.fullName, rawText });
       row.food_id = match.foodId;
       row.match_method = match.method;
       row.match_score = match.score;
@@ -695,7 +702,8 @@ async function saveAnalysis(supabase, recipeId, result) {
 
 // (Ré)écrit recipe_ingredients et les colonnes calculées de la recette.
 // dryRun : calcule sans rien écrire.
-async function analyzeRecipe(recipeId, { dryRun = false, matcher = getDefaultMatcher(), supabase = require('./supabase') } = {}) {
+// manualRows : lignes décidées à la main, qui remplacent celles déjà enregistrées.
+async function analyzeRecipe(recipeId, { dryRun = false, manualRows = null, matcher = getDefaultMatcher(), supabase = require('./supabase') } = {}) {
   const { data: recipe, error } = await supabase
     .from('recipes')
     .select('id,ingredients,servings')
@@ -712,7 +720,7 @@ async function analyzeRecipe(recipeId, { dryRun = false, matcher = getDefaultMat
 
   const result = await analyzeIngredientLines(recipe.ingredients || [], {
     servings: recipe.servings,
-    previousRows: previousRows || [],
+    previousRows: manualRows ?? (previousRows || []),
     matcher,
   });
   if (!dryRun) await saveAnalysis(supabase, recipeId, result);
