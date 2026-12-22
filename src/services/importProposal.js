@@ -55,6 +55,8 @@ const PASTA = word([
 const RICE_NOODLES = /\b(?:nouilles?|vermicelles?|pates?) (?:de|au) (?:riz|soja)\b/;
 const GNOCCHI = /\bgnocchis?\b/;
 const CROZETS = /\bcrozets?\b/;
+// « fromage à pâte pressée » : ni des pâtes, ni du gluten
+const CHEESE = /\b(?:fromages?|tommes?|pates? (?:pressees?|molles?|persillees?|dures?|cuites?))\b/;
 const PASTRY = /\bpates? (?:brisees?|feuilletees?|sablees?|a (?:tarte|pizza|quiche|pain))\b/;
 const OTHER_CEREALS = word([
   'riz(?! souffle)', 'quinoa', 'millet', 'polenta', 'sarrasin', 'risotto', 'epeautre', 'boulgour', 'boulghour', 'bles?', 'ebly',
@@ -129,7 +131,7 @@ function classifyIngredient(line) {
   }
   if (GNOCCHI.test(text)) return { role: 'gnocchi' };
   if (PASTRY.test(text)) return { role: 'pastry' };
-  if (CROZETS.test(text) || (PASTA.test(text) && !/\bpates? (?:de|d) /.test(text)) || RICE_NOODLES.test(text)) return { role: 'cereal' };
+  if (CROZETS.test(text) || (PASTA.test(text) && !CHEESE.test(text) && !/\bpates? (?:de|d) /.test(text)) || RICE_NOODLES.test(text)) return { role: 'cereal' };
   if (BREAD.test(text)) return { role: 'bread' };
   if (OTHER_CEREALS.test(text) && !NOT_CEREAL.test(text) && !/\bpates? /.test(text)) return { role: 'cereal' };
   if (POTATO.test(text)) return { role: 'potato' };

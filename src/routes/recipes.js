@@ -260,7 +260,11 @@ function withTimeout(promise, delay) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-const MAX_INGREDIENT_LENGTH = 300;
+// Certains sites mettent tout le texte de la page à la place des ingrédients :
+// mieux vaut un champ vide, à remplir, que des lignes sans rapport
+function isProse(line) {
+  return line.length > 300 || /^voici\b/i.test(line);
+}
 
 // « 300 gramme(s) pâtes » → « 300 gramme pâtes »
 function removeOptionalPlural(line) {
@@ -279,11 +283,11 @@ async function readRecipePage(url) {
   }
 
   const fromStructuredData = recipeData.scrapingMeta?.parser === 'JSON-LD';
-  // Un « ingrédient » très long est en fait tout le texte de la page
-  const ingredients = (fromStructuredData
+  const lines = (fromStructuredData
     ? cleanImportedLines(recipeData.ingredients)
     : sanitizeImportedIngredients(recipeData.ingredients)
-  ).filter((line) => line.length <= MAX_INGREDIENT_LENGTH).map(removeOptionalPlural);
+  ).map(removeOptionalPlural);
+  const ingredients = lines.some(isProse) ? [] : lines;
   const steps = fromStructuredData
     ? cleanImportedLines(recipeData.steps)
     : sanitizeImportedSteps(recipeData.steps);

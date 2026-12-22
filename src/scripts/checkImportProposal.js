@@ -36,6 +36,7 @@ const checks = {
     assert.equal(adaptLine('30 g de farine de riz').line, '30 g de farine de riz');
     assert.equal(adaptLine('240 g de crozets').line, '240 g de crozets');
     assert.equal(adaptLine('1,5 l de bouillon de légumes, chaud').line, '1,5 l de bouillon de légumes sans gluten, chaud');
+    assert.equal(adaptLine('30 g de fromage à pâte pressée').line, '30 g de fromage à pâte pressée');
     assert.equal(adaptLine('1 cube de bouillon de légumes').line, '1 cube de bouillon de légumes sans gluten');
   },
   'gluten restant': () => {
@@ -97,6 +98,7 @@ const checks = {
     assert.equal(dessert.site, null);
     assert.equal(getImportKind('Velouté de courge', { name: 'Soupes & veloutés' }), 'soupe');
     assert.equal(getImportKind('Tarte aux pommes', null), 'autre');
+    assert.equal(getImportKind('Flan courgette et quinoa', { name: 'Plats de légumes' }), 'plat');
     assert.equal(getImportKind('Tarte aux poireaux', { name: 'Quiches & tartes salées' }), 'plat');
   },
 };

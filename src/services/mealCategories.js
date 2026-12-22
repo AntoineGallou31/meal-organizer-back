@@ -94,7 +94,8 @@ function getNonMealKind(category) {
 // A l'import : 'plat' (doses, type de plat et proteine demandes), 'soupe' ou 'autre'.
 // Une recette sans categorie reconnue est traitee comme un plat, sauf titre sucre.
 function getImportKind(title, category) {
-  return getNonMealKind(category) || (isSweetOrDrinkTitle(title) ? 'autre' : 'plat');
+  if (category) return getNonMealKind(category) || 'plat';
+  return isSweetOrDrinkTitle(title) ? 'autre' : 'plat';
 }
 
 function isSweetOrDrinkTitle(title) {
