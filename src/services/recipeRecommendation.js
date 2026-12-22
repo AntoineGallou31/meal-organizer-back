@@ -1,11 +1,7 @@
 const supabase = require('./supabase');
 const { getNonMealReason } = require('./mealCategories');
 const { getIncompleteRecipeIds } = require('./recipeCompleteness');
-
-const MONTH_NAMES = [
-  'Janvier', 'Fevrier', 'Mars', 'Avril', 'Mai', 'Juin',
-  'Juillet', 'Aout', 'Septembre', 'Octobre', 'Novembre', 'Decembre',
-];
+const { MONTHS, normalizeMonth } = require('./months');
 
 // Au-dela de ce nombre de jours, la fraicheur est consideree maximale.
 const FRESHNESS_CAP_DAYS = 60;
@@ -20,7 +16,7 @@ function todayDateString() {
 }
 
 function getCurrentMonthName() {
-  return MONTH_NAMES[new Date().getMonth()];
+  return MONTHS[new Date().getMonth()];
 }
 
 function daysBetween(dateStringA, dateStringB) {
@@ -159,7 +155,7 @@ function computeDiversityScore(recipeCategoryIds, recentCategoryIds) {
 }
 
 function isInSeason(months) {
-  return Array.isArray(months) && months.includes(getCurrentMonthName());
+  return Array.isArray(months) && months.some((month) => normalizeMonth(month) === getCurrentMonthName());
 }
 
 // Toutes les categories, avec is_default, lues a part pour ne pas changer la
@@ -260,7 +256,7 @@ async function loadSuggestionContext({ date } = {}) {
   ] = await Promise.all([
     supabase
       .from('recipes')
-      .select('id,title,image_url,prep_time,months,created_at,recipe_categories(category_id,categories(id,name,color))'),
+      .select('id,title,image_url,months,created_at,recipe_categories(category_id,categories(id,name,color))'),
     getCookHistoryMap(),
     getRecentCategoryIds(),
     getCategoryMap(),

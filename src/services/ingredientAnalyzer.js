@@ -84,6 +84,8 @@ const LEADING_ARTICLE = /^(?:le |la |les |l')/;
 
 // Fin de nom à couper : « huile pour la cuisson », « roquefort selon goût »...
 const TAIL = /\b(?:pour|selon|suivant|au choix|a votre convenance|a convenance|facultatif|facultative|optionnel|optionnelle|si possible|si besoin|si vous aimez|si vous voulez|de preference|dans l ideal|environ|quantite|type|facon|a temperature ambiante|a defaut|de cuisson|a volonte|au gout|a votre gout)\b.*$/;
+// Ingrédient qu'on peut ne pas mettre : il ne compte pas dans la nutrition
+const OPTIONAL = /\b(?:facultati(?:f|ve)s?|optionnel(?:le)?s?)\b/i;
 // Expressions à garder entières même si elles contiennent un qualificatif
 const PROTECTED = [
   'petits? pois', 'petits? suisses?', 'petit epeautre', 'cremes? fraiches?', 'fromages? frais',
@@ -218,7 +220,7 @@ function isAlwaysIgnoredName(name, wholeText) {
 
 // → { quantity, unit, name, fullName, ignored }
 //   name : nom normalisé, sans qualificatifs ; fullName : avant retrait des qualificatifs
-//   ignored : sel, poivre, eau, glaçons, arômes et extraits, ou ligne sans nom
+//   ignored : sel, poivre, eau, glaçons, arômes et extraits, ligne sans nom ou facultative
 function parseIngredientLine(text) {
   const { text: prepared, weight: parenthesesWeight } = extractParentheses(prepare(text));
   let weight = parenthesesWeight;
@@ -381,7 +383,7 @@ function parseIngredientLine(text) {
     unit: quantity === null ? null : unit,
     name,
     fullName,
-    ignored: !name || isAlwaysIgnoredName(name, whole),
+    ignored: !name || OPTIONAL.test(String(text ?? '')) || isAlwaysIgnoredName(name, whole),
   };
 }
 

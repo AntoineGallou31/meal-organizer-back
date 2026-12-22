@@ -13,7 +13,7 @@ Si les outils `search_recipes`, `get_recipe`, `list_categories`, `create_recipe`
 
 | Outil | Rôle |
 | --- | --- |
-| `search_recipes` | Chercher par titre, ingrédient, mois, catégorie, temps max ; renvoie des résumés |
+| `search_recipes` | Chercher par titre, ingrédient, mois, catégorie ; renvoie des résumés |
 | `get_recipe` | Lire une recette complète |
 | `list_categories` | Catégories et leur identifiant |
 | `import_recipe` | Importer depuis le lien d'un site (comme le bouton d'import de l'app) |
@@ -30,8 +30,8 @@ Si les outils `search_recipes`, `get_recipe`, `list_categories`, `create_recipe`
 3. **Remplir correctement.**
     - `ingredients` : une ligne par ingrédient, quantité et unité en tête (« 200 g de riz basmati », « 2 oignons »). Garder la recette d'origine : les adaptations du foyer (sans gluten, portions) restent dans le planning, pas dans la base.
     - `steps` : une étape par entrée, sans numéro.
-    - `servings` : portions de la recette d'origine. `prepTime` : minutes au total.
-    - `months` : mois de saison sans accent, première lettre majuscule : Janvier, Fevrier, Mars, Avril, Mai, Juin, Juillet, Aout, Septembre, Octobre, Novembre, Decembre. Les omettre pour qu'ils soient déduits des ingrédients.
+    - `servings` : portions de la recette d'origine.
+    - `months` : mois de saison avec les accents, première lettre majuscule : Janvier, Février, Mars, Avril, Mai, Juin, Juillet, Août, Septembre, Octobre, Novembre, Décembre. Les omettre pour qu'ils soient déduits des ingrédients.
     - Catégorie : la laisser détecter, sauf demande ; sinon prendre l'identifiant dans `list_categories`.
 4. **Confirmer.** Après la création, donner en une ou deux lignes le titre, la catégorie retenue, les portions et les mois.
 

@@ -8,6 +8,7 @@ const {
   getOrCreateCategory,
 } = require('../services/categorizer');
 const { detectMonthsFromIngredients } = require('../services/ingredientMonths');
+const { normalizeMonth, normalizeMonths } = require('../services/months');
 const { mapRecipeWithCategories } = require('../services/recipeMapper');
 const { getCookCountMap, getCookCountForRecipe } = require('../services/recipePopularity');
 const { getSeasonalSuggestions, isValidDateString } = require('../services/recipeRecommendation');
@@ -15,7 +16,12 @@ const { getRecipeStats } = require('../services/recipeStats');
 const { onlyIncompleteRecipes } = require('../services/recipeCompleteness');
 const { analyzeRecipe, getDefaultMatcher, toGrams } = require('../services/ingredientAnalyzer');
 const { FOOD_COLUMNS } = require('../services/foodMatchers');
-const { isVerifiedColumnMissing, isDishTypeColumnMissing, selectWithExtraColumns } = require('../services/schemaFallback');
+const {
+  isVerifiedColumnMissing,
+  isDishTypeColumnMissing,
+  isProteinGlutenColumnMissing,
+  selectWithExtraColumns,
+} = require('../services/schemaFallback');
 const validateUUID = require('../middlewares/validateUUID');
 const { APIError, handleError } = require('../services/errorHandler');
 const router = Router();
@@ -26,6 +32,9 @@ const DIET_TAGS = ['viande', 'poisson', 'vegetarien', 'vegan', 'sans-gluten', 's
 const MAIN_PROTEINS = ['animale', 'oeufs-laitiers', 'vegetale'];
 const DISH_TYPES = ['plat-complet', 'accompagnement'];
 const COMPLETE_WITH = ['proteine', 'feculent', 'legumes'];
+const PROTEIN_CATEGORIES = [
+  'viande-rouge', 'volaille', 'porc', 'poisson-gras', 'poisson-blanc', 'fruits-de-mer', 'legumineuses', 'oeufs',
+];
 // Après une correction d'ingrédient, nombre maximal d'autres recettes réanalysées
 // dans la même requête (les suivantes le seront par analyzeRecipes.js)
 const MAX_REANALYZED_RECIPES = 40;
@@ -111,11 +120,6 @@ function normalizeImportedText(value) {
 }
 
 function normalizeImportedRecipeData(recipeData = {}) {
-  const rawPrepTime = recipeData.prepTime ?? recipeData.prep_time ?? recipeData.duration;
-  const parsedPrepTime = rawPrepTime == null || rawPrepTime === ''
-    ? null
-    : Number.parseInt(String(rawPrepTime).replace(/[^\d]/g, ''), 10);
-
   return {
     ...recipeData,
     title: normalizeImportedText(recipeData.title),
@@ -128,9 +132,8 @@ function normalizeImportedRecipeData(recipeData = {}) {
       : (Array.isArray(recipeData.instructions)
         ? recipeData.instructions.map((line) => normalizeImportedText(String(line || '')))
         : recipeData.steps),
-    prepTime: Number.isFinite(parsedPrepTime) ? parsedPrepTime : null,
     months: Array.isArray(recipeData.months)
-      ? [...new Set(recipeData.months.map((month) => String(month || '').trim()).filter(Boolean))]
+      ? normalizeMonths(recipeData.months)
       : [],
   };
 }
@@ -294,7 +297,6 @@ async function persistImportedRecipe({
   const insertPayload = {
     title: titleRaw || 'Recette importee',
     image_url: preparedRecipeData.imageUrl || null,
-    prep_time: preparedRecipeData.prepTime || null,
     servings: preparedRecipeData.servings || null,
     ingredients: importedIngredients,
     steps: Array.isArray(preparedRecipeData.steps) ? preparedRecipeData.steps : [],
@@ -364,10 +366,10 @@ function normalizeCategoryIds(categoryIds) {
 
 function buildRecipeSelectString({ summary = false, categoryId = '' } = {}) {
   if (summary) {
-    return `id,title,image_url,prep_time,created_at,recipe_categories${categoryId ? '!inner' : ''}(category_id)`;
+    return `id,title,image_url,created_at,recipe_categories${categoryId ? '!inner' : ''}(category_id)`;
   }
 
-  return `id,title,image_url,prep_time,servings,ingredients,steps,source_url,months,created_at,recipe_categories${categoryId ? '!inner' : ''}(category_id,categories(id,name,color))`;
+  return `id,title,image_url,servings,ingredients,steps,source_url,months,created_at,recipe_categories${categoryId ? '!inner' : ''}(category_id,categories(id,name,color))`;
 }
 
 function parsePositiveInteger(value, fallback) {
@@ -382,7 +384,7 @@ function parsePositiveInteger(value, fallback) {
 async function fetchRecipeWithCategoriesById(recipeId) {
   const { data, error } = await selectWithExtraColumns((extraColumns) => supabase
     .from('recipes')
-    .select(`${extraColumns}id,title,image_url,prep_time,servings,ingredients,steps,source_url,months,created_at,recipe_categories(categories(id,name,color))`)
+    .select(`${extraColumns}id,title,image_url,servings,ingredients,steps,source_url,months,created_at,recipe_categories(categories(id,name,color))`)
     .eq('id', recipeId)
     .maybeSingle());
 
@@ -424,6 +426,19 @@ function normalizeDishType({ dishType, completeWith }) {
   return columns;
 }
 
+// Colonnes de protein-gluten.sql. Comme pour normalizeDishType, les clés absentes ne
+// sont pas renvoyées. La variante n'a de sens que si la recette contient du gluten.
+function normalizeProteinGluten({ proteinCategory, containsGluten, glutenFreeVariant }) {
+  const columns = {};
+  if (proteinCategory !== undefined) columns.protein_category = proteinCategory || null;
+  if (glutenFreeVariant !== undefined) columns.gluten_free_variant = String(glutenFreeVariant ?? '').trim() || null;
+  if (containsGluten !== undefined) {
+    columns.contains_gluten = containsGluten;
+    if (containsGluten !== true) columns.gluten_free_variant = null;
+  }
+  return columns;
+}
+
 function normalizeRecipePayload(body = {}, { partial = false } = {}) {
   const title = typeof body.title === 'string' ? body.title.trim() : undefined;
   const ingredients = Array.isArray(body.ingredients)
@@ -433,18 +448,12 @@ function normalizeRecipePayload(body = {}, { partial = false } = {}) {
     ? body.steps.map((item) => String(item).trim()).filter(Boolean)
     : undefined;
   const months = Array.isArray(body.months)
-    ? [...new Set(body.months.map((m) => String(m).trim()).filter(Boolean))]
+    ? normalizeMonths(body.months)
     : undefined;
-  const prepTimeInput = body.prepTime;
-  const prepTimeParsed = prepTimeInput === undefined ? undefined : Number(prepTimeInput);
-  const prepTimeValue = prepTimeParsed === undefined
-    ? undefined
-    : (prepTimeInput === null ? null : (Number.isFinite(prepTimeParsed) ? prepTimeParsed : undefined));
 
   const payload = {
     title,
     image_url: body.imageUrl === undefined ? undefined : (body.imageUrl || null),
-    prep_time: prepTimeValue,
     servings: body.servings ?? undefined,
     ingredients,
     steps,
@@ -455,6 +464,7 @@ function normalizeRecipePayload(body = {}, { partial = false } = {}) {
       ? (body.verified ? new Date().toISOString() : null)
       : undefined,
     ...normalizeDishType(body),
+    ...normalizeProteinGluten(body),
   };
 
   if (partial) {
@@ -474,6 +484,12 @@ const dishTypeColumnMissing = () => new APIError(
   'Les colonnes dish_type et complete_with manquent : exécuter src/scripts/sql/dish-type.sql',
   503,
   'DISH_TYPE_COLUMN_MISSING'
+);
+
+const proteinGlutenColumnMissing = () => new APIError(
+  'Les colonnes protein_category, contains_gluten et gluten_free_variant manquent : exécuter src/scripts/sql/protein-gluten.sql',
+  503,
+  'PROTEIN_GLUTEN_COLUMN_MISSING'
 );
 
 function validateRecipePayload(payload, { partial = false } = {}) {
@@ -499,6 +515,14 @@ function validateRecipePayload(payload, { partial = false } = {}) {
     return { error: `Complément inconnu. Valeurs possibles : ${COMPLETE_WITH.join(', ')}`, field: 'completeWith' };
   }
 
+  if (payload.protein_category && !PROTEIN_CATEGORIES.includes(payload.protein_category)) {
+    return { error: `Protéine inconnue. Valeurs possibles : ${PROTEIN_CATEGORIES.join(', ')}`, field: 'proteinCategory' };
+  }
+
+  if (payload.contains_gluten != null && typeof payload.contains_gluten !== 'boolean') {
+    return { error: 'containsGluten doit valoir true, false ou null', field: 'containsGluten' };
+  }
+
   return null;
 }
 
@@ -508,10 +532,7 @@ router.get('/recipes', async (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const categoryId = typeof req.query.categoryId === 'string' ? req.query.categoryId.trim() : '';
     const ingredient = typeof req.query.ingredient === 'string' ? req.query.ingredient.trim() : '';
-    const month = typeof req.query.month === 'string'
-      ? req.query.month.trim()
-      : (typeof req.query.season === 'string' ? req.query.season.trim() : '');
-    const prepMax = Number.parseInt(req.query.prepMax, 10);
+    const month = normalizeMonth(req.query.month ?? req.query.season);
     const sort = typeof req.query.sort === 'string' ? req.query.sort : 'newest';
     const page = parsePositiveInteger(req.query.page, 1);
     const limit = parsePositiveInteger(req.query.limit, 24);
@@ -530,12 +551,17 @@ router.get('/recipes', async (req, res) => {
       ? req.query.verified === 'true'
       : null;
 
+    // proteinCategory : protéine choisie à la main ; dishType=plat-complet|accompagnement
+    const proteinCategory = typeof req.query.proteinCategory === 'string' ? req.query.proteinCategory.trim() : '';
+    const dishType = typeof req.query.dishType === 'string' ? req.query.dishType.trim() : '';
+    // gluten=false : recettes sans gluten ; gluten=true : celles qui en contiennent
+    const gluten = req.query.gluten === 'true' || req.query.gluten === 'false'
+      ? req.query.gluten === 'true'
+      : null;
+
     // Validation
     if (categoryId && !UUID_REGEX.test(categoryId)) {
       throw new APIError('L\'ID de catégorie fourni n\'est pas au format UUID valide', 400, 'INVALID_UUID');
-    }
-    if (req.query.prepMax !== undefined && Number.isNaN(prepMax)) {
-      throw new APIError('Le paramètre prepMax doit être un nombre entier', 400, 'INVALID_PREP_MAX');
     }
     const unknownTags = diet.filter((tag) => !DIET_TAGS.includes(tag));
     if (unknownTags.length) {
@@ -543,6 +569,12 @@ router.get('/recipes', async (req, res) => {
     }
     if (protein && !MAIN_PROTEINS.includes(protein)) {
       throw new APIError(`Protéine inconnue : ${protein}`, 400, 'INVALID_PROTEIN', { allowed: MAIN_PROTEINS });
+    }
+    if (proteinCategory && !PROTEIN_CATEGORIES.includes(proteinCategory)) {
+      throw new APIError(`Protéine inconnue : ${proteinCategory}`, 400, 'INVALID_PROTEIN_CATEGORY', { allowed: PROTEIN_CATEGORIES });
+    }
+    if (dishType && !DISH_TYPES.includes(dishType)) {
+      throw new APIError(`Type de plat inconnu : ${dishType}`, 400, 'INVALID_DISH_TYPE', { allowed: DISH_TYPES });
     }
 
     const ingredientTerms = [];
@@ -565,7 +597,7 @@ router.get('/recipes', async (req, res) => {
     const neverCooked = req.query.cooked === 'never';
     const cookCountMap = sortByPopularity || includeCookCount || neverCooked ? await getCookCountMap() : null;
 
-    // extraColumns : colonnes nutrition, verified_at et type de plat, absentes tant que leur fichier SQL n'a pas ete execute
+    // extraColumns : colonnes nutrition, verified_at, type de plat, protéine et gluten, absentes tant que leur fichier SQL n'a pas ete execute
     const buildQuery = (extraColumns) => {
       let query = supabase.from('recipes').select(`${extraColumns}${selectString}`);
 
@@ -578,9 +610,6 @@ router.get('/recipes', async (req, res) => {
       if (month) {
         query = query.contains('months', [month]);
       }
-      if (!Number.isNaN(prepMax)) {
-        query = query.lte('prep_time', prepMax);
-      }
       if (ingredientFilteredIds) {
         query = query.in('id', ingredientFilteredIds);
       }
@@ -592,6 +621,15 @@ router.get('/recipes', async (req, res) => {
       }
       if (protein) {
         query = query.eq('main_protein', protein);
+      }
+      if (proteinCategory) {
+        query = query.eq('protein_category', proteinCategory);
+      }
+      if (dishType) {
+        query = query.eq('dish_type', dishType);
+      }
+      if (gluten !== null) {
+        query = query.eq('contains_gluten', gluten);
       }
       if (verified !== null) {
         query = verified ? query.not('verified_at', 'is', null) : query.is('verified_at', null);
@@ -607,8 +645,6 @@ router.get('/recipes', async (req, res) => {
 
       if (sort === 'oldest') {
         query = query.order('created_at', { ascending: true });
-      } else if (sort === 'prepTime') {
-        query = query.order('prep_time', { ascending: true });
       } else if (!sortByPopularity) {
         query = query.order('created_at', { ascending: false });
       }
@@ -625,6 +661,8 @@ router.get('/recipes', async (req, res) => {
     const { data, error } = await selectWithExtraColumns(buildQuery, {
       requireColumns: diet.length > 0 || Boolean(protein),
       requireVerified: verified !== null,
+      requireDishType: Boolean(dishType),
+      requireProteinGluten: Boolean(proteinCategory) || gluten !== null,
     });
     if (error) {
       throw new APIError(
@@ -721,7 +759,7 @@ router.get('/recipes/:id', validateUUID('id'), async (req, res) => {
     if (recipeCategoryIds.length) {
       const { data: similar, error: similarError } = await selectWithExtraColumns((extraColumns) => supabase
         .from('recipes')
-        .select(`${extraColumns}id,title,image_url,prep_time,servings,ingredients,steps,source_url,months,created_at,recipe_categories!inner(category_id,categories(id,name,color))`)
+        .select(`${extraColumns}id,title,image_url,servings,ingredients,steps,source_url,months,created_at,recipe_categories!inner(category_id,categories(id,name,color))`)
         .neq('id', req.params.id)
         .in('recipe_categories.category_id', recipeCategoryIds)
         .order('created_at', { ascending: false })
@@ -790,6 +828,7 @@ router.post('/recipes', async (req, res) => {
       .single();
 
     if (isDishTypeColumnMissing(error)) throw dishTypeColumnMissing();
+    if (isProteinGlutenColumnMissing(error)) throw proteinGlutenColumnMissing();
     if (error) throw error;
 
     let autoDetected = false;
@@ -909,6 +948,7 @@ router.put('/recipes/:id', validateUUID('id'), async (req, res) => {
       throw new APIError('La colonne verified_at manque : exécuter src/scripts/sql/verified.sql', 503, 'VERIFIED_COLUMN_MISSING');
     }
     if (isDishTypeColumnMissing(error)) throw dishTypeColumnMissing();
+    if (isProteinGlutenColumnMissing(error)) throw proteinGlutenColumnMissing();
     if (error) throw error;
     if (!data) {
       throw new APIError('Recette non trouvée avec cet ID', 404, 'RECIPE_NOT_FOUND');

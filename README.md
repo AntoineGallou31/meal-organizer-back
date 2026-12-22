@@ -16,7 +16,7 @@ Pensée à l'origine pour un usage personnel (à deux), l'app automatise ce qui 
 ## ✨ Fonctionnalités
 
 ### 🍳 Recettes
-- **Import automatique par URL** — colle un lien depuis n'importe quel site de recette, le backend scrape la page en priorisant le format structuré `schema.org` / JSON-LD, avec repli sur des heuristiques CSS et mots-clés en français si besoin. Titre, image, ingrédients, étapes et temps de préparation sont extraits automatiquement.
+- **Import automatique par URL** — colle un lien depuis n'importe quel site de recette, le backend scrape la page en priorisant le format structuré `schema.org` / JSON-LD, avec repli sur des heuristiques CSS et mots-clés en français si besoin. Titre, image, ingrédients et étapes sont extraits automatiquement.
 - **Détection de doublons** — refuse l'import si l'URL a déjà été utilisée.
 - **Import partiel avec confirmation** — si des champs sont manquants, l'app propose de forcer l'import plutôt que d'échouer silencieusement.
 - **Catégorisation automatique** par mots-clés cherchés dans le titre : le premier mot-clé du titre décide.
@@ -25,7 +25,7 @@ Pensée à l'origine pour un usage personnel (à deux), l'app automatise ce qui 
 - Fiche recette détaillée, recettes similaires suggérées, compteur "cuisinée X fois", édition manuelle.
 
 ### 📋 Bibliothèque
-- Grille en scroll infini, recherche texte, filtres (catégorie, ingrédient, mois/saison, temps de prépa max), tri multiple.
+- Grille en scroll infini, recherche texte, filtres (catégorie, ingrédient, mois/saison), tri multiple.
 - Filtre des recettes incomplètes (sans ingrédients ou sans étapes), exclues des suggestions.
 
 ### 🧠 Suggestions intelligentes

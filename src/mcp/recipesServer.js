@@ -4,25 +4,27 @@
 // détection de doublons, scraping).
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { z } = require('zod');
+const { MONTHS } = require('../services/months');
 
-const MONTHS = [
-  'Janvier', 'Fevrier', 'Mars', 'Avril', 'Mai', 'Juin',
-  'Juillet', 'Aout', 'Septembre', 'Octobre', 'Novembre', 'Decembre',
-];
-
-const monthSchema = z.enum(MONTHS);
+// Les écritures sans accent, qu'un client peut avoir gardées en mémoire, sont corrigées par l'API
+const monthSchema = z.enum([...MONTHS, 'Fevrier', 'Aout', 'Decembre']);
 const uuidSchema = z.string().uuid();
+const PROTEIN_CATEGORIES = [
+  'viande-rouge', 'volaille', 'porc', 'poisson-gras', 'poisson-blanc', 'fruits-de-mer', 'legumineuses', 'oeufs',
+];
 
 const recipeFields = {
   ingredients: z.array(z.string()).describe('Une ligne par ingrédient, quantité et unité comprises (ex. "200 g de riz basmati").'),
   steps: z.array(z.string()).describe('Une entrée par étape, dans l\'ordre.'),
   servings: z.number().int().positive().nullable().describe('Nombre de portions de la recette.'),
-  prepTime: z.number().int().nonnegative().nullable().describe('Temps total de préparation, en minutes.'),
   sourceUrl: z.string().url().nullable().describe('Lien vers la recette d\'origine.'),
   imageUrl: z.string().url().nullable().describe('Lien vers une photo du plat.'),
-  months: z.array(monthSchema).describe('Mois de saison, sans accent. Si absent à la création, ils sont déduits des ingrédients.'),
+  months: z.array(monthSchema).describe('Mois de saison, avec les accents. Si absent à la création, ils sont déduits des ingrédients.'),
   dishType: z.enum(['plat-complet', 'accompagnement']).nullable().describe('plat-complet : féculent, protéine et légumes aux bonnes doses ; accompagnement : il manque au moins un des trois ; null : non précisé.'),
   completeWith: z.array(z.enum(['proteine', 'feculent', 'legumes'])).describe('Pour un accompagnement seulement : ce qu\'il faut ajouter pour un repas complet.'),
+  proteinCategory: z.enum(PROTEIN_CATEGORIES).nullable().describe('Protéine principale, une seule ; oeufs plutôt que produits laitiers, fruits-de-mer pour crevettes, moules, etc. ; null : non précisée. Pour un accompagnement, seulement s\'il apporte déjà la dose de protéines.'),
+  containsGluten: z.boolean().nullable().describe('true : contient du gluten ; false : n\'en contient pas (pâtes sans gluten comprises) ; null : non précisé.'),
+  glutenFreeVariant: z.string().nullable().describe('Seulement si la recette contient du gluten : ce qu\'il faut remplacer pour une version sans gluten.'),
   categoryIds: z.array(uuidSchema).describe('Identifiants de catégories (voir list_categories).'),
 };
 
@@ -67,16 +69,18 @@ function createRecipesServer(callApi) {
 
   server.registerTool('search_recipes', {
     title: 'Chercher des recettes',
-    description: 'Cherche dans la bibliothèque Meal Organizer. Renvoie un résumé (id, titre, temps) ; utiliser get_recipe pour le détail. Tous les filtres sont optionnels et se combinent.',
+    description: 'Cherche dans la bibliothèque Meal Organizer. Renvoie un résumé (id, titre, catégorie) ; utiliser get_recipe pour le détail. Tous les filtres sont optionnels et se combinent.',
     inputSchema: {
       search: z.string().optional().describe('Texte cherché dans le titre.'),
       ingredient: z.string().optional().describe('Ingrédient contenu dans la recette.'),
       month: monthSchema.optional().describe('Mois de saison.'),
       categoryId: uuidSchema.optional(),
-      prepMax: z.number().int().positive().optional().describe('Temps de préparation maximal, en minutes.'),
       incomplete: z.boolean().optional().describe('true : seulement les recettes sans ingrédients ou sans étapes.'),
       verified: z.boolean().optional().describe('true : seulement les recettes vérifiées ; false : celles qui restent à vérifier.'),
-      sort: z.enum(['newest', 'oldest', 'prepTime', 'popular']).optional(),
+      proteinCategory: z.enum(PROTEIN_CATEGORIES).optional().describe('Protéine principale choisie à la main.'),
+      dishType: z.enum(['plat-complet', 'accompagnement']).optional(),
+      gluten: z.boolean().optional().describe('false : seulement les recettes sans gluten ; true : celles qui en contiennent.'),
+      sort: z.enum(['newest', 'oldest', 'popular']).optional(),
       page: z.number().int().positive().optional(),
       limit: z.number().int().min(1).max(100).optional().describe('Résultats par page (24 par défaut).'),
     },
@@ -90,8 +94,8 @@ function createRecipesServer(callApi) {
     return toolResult({
       page: data.page,
       hasMore: data.hasMore,
-      items: data.items.map(({ id, title, prepTime, category, cookCount, verified, dishType, completeWith }) => ({
-        id, title, prepTime, category, cookCount, verified, dishType, completeWith,
+      items: data.items.map(({ id, title, category, cookCount, verified, dishType, completeWith, proteinCategory, containsGluten }) => ({
+        id, title, category, cookCount, verified, dishType, completeWith, proteinCategory, containsGluten,
       })),
     });
   }));
@@ -134,7 +138,7 @@ function createRecipesServer(callApi) {
     description: 'Importe une recette depuis l\'URL d\'un site, comme le bouton d\'import de l\'app. Refuse un lien déjà importé. Si des champs manquent, renvoie un aperçu : relancer avec force=true pour importer quand même, puis compléter avec update_recipe.',
     inputSchema: {
       url: z.string().url(),
-      force: z.boolean().optional().describe('Importer même si certains champs (étapes, temps…) n\'ont pas été trouvés.'),
+      force: z.boolean().optional().describe('Importer même si certains champs (ingrédients, étapes) n\'ont pas été trouvés.'),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   }, async ({ url, force }) => {

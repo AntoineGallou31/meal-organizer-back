@@ -22,7 +22,6 @@ function mapRecipeWithCategories(recipe, { cookCount } = {}) {
     months,
     ingredients,
     steps,
-    prepTime: recipe.prep_time ?? null,
     servings: recipe.servings,
     sourceUrl: recipe.source_url,
     createdAt: recipe.created_at,
@@ -37,6 +36,10 @@ function mapRecipeWithCategories(recipe, { cookCount } = {}) {
     verifiedAt: recipe.verified_at ?? null,
     dishType: recipe.dish_type ?? null,
     completeWith: Array.isArray(recipe.complete_with) ? recipe.complete_with : [],
+    // Choisis à la main, contrairement à mainProtein et dietTags
+    proteinCategory: recipe.protein_category ?? null,
+    containsGluten: recipe.contains_gluten ?? null,
+    glutenFreeVariant: recipe.gluten_free_variant ?? null,
   };
 }
 

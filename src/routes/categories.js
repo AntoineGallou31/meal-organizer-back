@@ -260,7 +260,6 @@ router.get('/categories/:id/recipes', validateUUID('id'), async (req, res) => {
         id,
         title,
         image_url,
-        prep_time,
         servings,
         ingredients,
         steps,

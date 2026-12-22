@@ -28,8 +28,8 @@ const getDayName = (date, locale = 'fr-FR') => {
 }
 
 const MEAL_PLAN_ITEM_SELECT_CANDIDATES = [
-    'id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,prep_time,source_url,ingredients,steps,recipe_categories(category_id,categories(id,name,color)))',
-    'id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,prep_time,source_url,ingredients,steps)',
+    'id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,source_url,ingredients,steps,recipe_categories(category_id,categories(id,name,color)))',
+    'id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,source_url,ingredients,steps)',
 ];
 
 const toMealPlanItemResponse = (row) => ({
@@ -166,7 +166,7 @@ router.post('/meal-plan/items', async (req, res) => {
         const { data, error } = await supabase
             .from('meal_plan_items')
             .insert(payload)
-            .select('id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,prep_time,source_url,ingredients,steps,recipe_categories(category_id,categories(id,name,color)))')
+            .select('id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,source_url,ingredients,steps,recipe_categories(category_id,categories(id,name,color)))')
             .single();
 
         if (error) {
@@ -249,7 +249,7 @@ router.put('/meal-plan/items/:id', async (req, res) => {
             .from('meal_plan_items')
             .update(updates)
             .eq('id', id)
-            .select('id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,prep_time,source_url,ingredients,steps,recipe_categories(category_id,categories(id,name,color)))')
+            .select('id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,source_url,ingredients,steps,recipe_categories(category_id,categories(id,name,color)))')
             .maybeSingle();
 
         if (error) throw error;

@@ -2,20 +2,7 @@ const supabase = require('./supabase');
 const { getParisToday, getSeasonalSuggestions } = require('./recipeRecommendation');
 // toComplete : recettes sans ingredients ou sans etapes (meme filtre que GET /api/recipes?incomplete=true)
 const { countIncompleteRecipes } = require('./recipeCompleteness');
-
-const MONTH_NAMES = [
-  'Janvier', 'Fevrier', 'Mars', 'Avril', 'Mai', 'Juin',
-  'Juillet', 'Aout', 'Septembre', 'Octobre', 'Novembre', 'Decembre',
-];
-
-// "Août", "aout", "Aout" -> "aout"
-function normalizeMonth(value) {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .trim();
-}
+const { MONTHS, normalizeMonth } = require('./months');
 
 function isMissingColumnError(error) {
   return error?.code === '42703' || /column .* does not exist|schema cache/i.test(error?.message || '');
@@ -29,7 +16,7 @@ async function countRecipes() {
 
 // Recettes dont les mois contiennent le mois courant (a Paris), accents ou non
 async function countSeasonalRecipes() {
-  const currentMonth = normalizeMonth(MONTH_NAMES[Number(getParisToday().slice(5, 7)) - 1]);
+  const currentMonth = MONTHS[Number(getParisToday().slice(5, 7)) - 1];
   const { data, error } = await supabase.from('recipes').select('months');
   if (error) throw error;
   return (data || []).filter((recipe) => (recipe.months || []).some((month) => normalizeMonth(month) === currentMonth)).length;

@@ -88,6 +88,11 @@ const CASES = [
   ['20 cl de crème fraîche à 4%', 20, 'cl', 'creme fraiche'],
   ['pois chiches soit 200 gr', 200, 'g', 'pois chiches'],
   ['Huile de cuisson', null, null, 'huile'],
+
+  // Ingrédients facultatifs : pas comptés
+  ['1 c. à soupe de jus de citron (facultatif)', 'ignored'],
+  ['30 g de noix, facultatives', 'ignored'],
+  ['50 g de parmesan (optionnel)', 'ignored'],
 ];
 
 let failures = 0;
