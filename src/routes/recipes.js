@@ -13,8 +13,10 @@ const { mapRecipeWithCategories } = require('../services/recipeMapper');
 const { getCookCountMap, getCookCountForRecipe } = require('../services/recipePopularity');
 const { getSeasonalSuggestions, isValidDateString } = require('../services/recipeRecommendation');
 const { getRecipeStats } = require('../services/recipeStats');
+const { buildProposal } = require('../services/importProposal');
+const { getImportKind, getNonMealKind } = require('../services/mealCategories');
 const { onlyIncompleteRecipes } = require('../services/recipeCompleteness');
-const { analyzeRecipe, getDefaultMatcher, toGrams } = require('../services/ingredientAnalyzer');
+const { analyzeRecipe, analyzeIngredientLines, getDefaultMatcher, toGrams } = require('../services/ingredientAnalyzer');
 const { FOOD_COLUMNS } = require('../services/foodMatchers');
 const {
   isVerifiedColumnMissing,
@@ -244,116 +246,96 @@ function throwDuplicateImportError(existingRecipe) {
   );
 }
 
-async function persistImportedRecipe({
-  url,
-  recipeData,
-  forceImport = false,
-}) {
-  const normalizedRecipeData = normalizeImportedRecipeData(recipeData);
-  const titleRaw = normalizedRecipeData.title ? String(normalizedRecipeData.title).trim() : '';
-  const missingFields = getMissingImportFields(normalizedRecipeData);
+// Titres des pages de contrôle anti-robot : la recette n'a pas été lue
+const BLOCKED_PAGE_TITLE = /just a moment|attention required|access denied|un instant|verifi(?:cation|ez)|captcha|robot|forbidden|403|recette sans titre/;
 
-  const recipePreview = {
-    title: titleRaw,
-    imageUrl: normalizedRecipeData.imageUrl || null,
-    sourceUrl: normalizedRecipeData.sourceUrl || url,
-  };
-
-  const isBlocked = missingFields.includes('title') || missingFields.includes('image');
-  if (isBlocked) {
-    return {
-      importBlocked: true,
-      recipePreview,
-      missingFields,
-    };
+// Recette lue sur la page, nettoyée. Page illisible ou protégée : `blocked`, champs vides.
+async function readRecipePage(url) {
+  let recipeData;
+  try {
+    recipeData = normalizeImportedRecipeData(await scrapeRecipe(url));
+  } catch (error) {
+    if (error instanceof APIError) throw error;
+    console.error(`[import] Page illisible : ${url}`, error.message);
+    return { title: '', imageUrl: null, sourceUrl: url, servings: null, ingredients: [], steps: [], blocked: true };
   }
 
-  const needsReview = missingFields.includes('ingredients') || missingFields.includes('steps');
-  if (needsReview && !forceImport) {
-    return {
-      needsImportReview: true,
-      recipePreview,
-      missingFields,
-    };
-  }
-
-  const fromStructuredData = normalizedRecipeData.scrapingMeta?.parser === 'JSON-LD';
-  const preparedRecipeData = {
-    ...normalizedRecipeData,
-    ingredients: fromStructuredData
-      ? cleanImportedLines(normalizedRecipeData.ingredients)
-      : sanitizeImportedIngredients(normalizedRecipeData.ingredients),
-    steps: fromStructuredData
-      ? cleanImportedLines(normalizedRecipeData.steps)
-      : sanitizeImportedSteps(normalizedRecipeData.steps),
-  };
-
-  const importedIngredients = Array.isArray(preparedRecipeData.ingredients) ? preparedRecipeData.ingredients : [];
-  const importedMonths = Array.isArray(preparedRecipeData.months) ? preparedRecipeData.months : [];
-  const months = importedMonths.length > 0
-    ? importedMonths
-    : detectMonthsFromIngredients(importedIngredients);
-
-  const insertPayload = {
-    title: titleRaw || 'Recette importee',
-    image_url: preparedRecipeData.imageUrl || null,
-    servings: preparedRecipeData.servings || null,
-    ingredients: importedIngredients,
-    steps: Array.isArray(preparedRecipeData.steps) ? preparedRecipeData.steps : [],
-    source_url: preparedRecipeData.sourceUrl || url,
-    months,
-  };
-
-  const existingRecipe = await findRecipeByExactSourceUrl(insertPayload.source_url);
-  if (existingRecipe) {
-    throwDuplicateImportError(existingRecipe);
-  }
-
-  const { data: inserted, error: insertError } = await supabase
-    .from('recipes')
-    .insert([insertPayload])
-    .select('id')
-    .single();
-
-  if (insertError) throw insertError;
-
-  const assignedCategoryIds = new Set();
-  let autoDetected = false;
-  let confident = true;
-
-  if (Array.isArray(preparedRecipeData.categories) && preparedRecipeData.categories.length > 0) {
-    for (const categoryName of preparedRecipeData.categories) {
-      const categoryId = await getOrCreateCategory(categoryName);
-      if (categoryId) assignedCategoryIds.add(categoryId);
-    }
-  } else if (typeof preparedRecipeData.category === 'string' && preparedRecipeData.category.trim()) {
-    const categoryId = await getOrCreateCategory(preparedRecipeData.category.trim());
-    if (categoryId) assignedCategoryIds.add(categoryId);
-  }
-
-  if (!assignedCategoryIds.size) {
-    const detection = await detectCategory(insertPayload.title, insertPayload.ingredients);
-    assignedCategoryIds.add(detection.id);
-    autoDetected = true;
-    confident = detection.confident;
-  }
-
-  for (const categoryId of assignedCategoryIds) {
-    await assignCategoryToRecipe(inserted.id, categoryId);
-  }
-
-  await analyzeSafely(inserted.id, 'POST /api/recipes/import');
-
-  const recipeWithCategories = await fetchRecipeWithCategoriesById(inserted.id);
+  const fromStructuredData = recipeData.scrapingMeta?.parser === 'JSON-LD';
+  const ingredients = fromStructuredData
+    ? cleanImportedLines(recipeData.ingredients)
+    : sanitizeImportedIngredients(recipeData.ingredients);
+  const steps = fromStructuredData
+    ? cleanImportedLines(recipeData.steps)
+    : sanitizeImportedSteps(recipeData.steps);
+  const title = cleanLine(recipeData.title);
+  const blocked = ingredients.length === 0 && steps.length === 0;
 
   return {
-    needsImportReview: false,
-    recipe: {
-      ...mapRecipeWithCategories(recipeWithCategories),
-      missingFields,
-      autoDetected,
-      confident,
-    },
+    title: blocked && BLOCKED_PAGE_TITLE.test(normalizeForComparison(title)) ? '' : title,
+    imageUrl: recipeData.imageUrl || null,
+    sourceUrl: recipeData.sourceUrl || url,
+    servings: Number.isInteger(recipeData.servings) && recipeData.servings > 0 ? recipeData.servings : null,
+    ingredients,
+    steps,
+    blocked,
+  };
+}
+
+// Analyse nutritionnelle d'une liste d'ingrédients, au format des fiches, sans rien enregistrer
+async function analyzeWithoutSaving(ingredients, servings) {
+  const { rows, foods, nutrition } = await analyzeIngredientLines(ingredients, { servings });
+  return {
+    nutrition,
+    ingredientsAnalysis: rows.map((row) => ({
+      position: row.position,
+      rawText: row.raw_text,
+      foodId: row.food_id ?? null,
+      foodName: foods.get(row.food_id)?.name ?? null,
+      grams: row.grams ?? null,
+      status: row.status,
+      matchScore: row.match_score ?? null,
+      matchMethod: row.match_method ?? null,
+    })),
+  };
+}
+
+async function buildImportPreview(url) {
+  const page = await readRecipePage(url);
+  const existingRecipe = await findRecipeByExactSourceUrl(page.sourceUrl);
+  if (existingRecipe) throwDuplicateImportError(existingRecipe);
+
+  const detection = page.title ? await detectCategory(page.title) : null;
+  const category = detection?.confident ? { id: detection.id, name: detection.name } : null;
+  const kind = getImportKind(page.title, category);
+  const { months, household, site, checks, warnings } = await buildProposal(page, {
+    kind,
+    getGrams: async (lines) => (await analyzeIngredientLines(lines)).rows.map((row) => row.grams),
+  });
+
+  const { data: categories, error } = await supabase.from('categories').select('id,name');
+  if (error) throw error;
+
+  return {
+    saved: false,
+    blocked: page.blocked,
+    kind,
+    // { id: 'soupe' | 'autre' } : ni type de plat, ni protéine, ni doses à demander pour ces catégories
+    nonMealCategories: Object.fromEntries(categories.map((item) => [item.id, getNonMealKind(item)]).filter(([, value]) => value)),
+    title: page.title,
+    imageUrl: page.imageUrl,
+    sourceUrl: page.sourceUrl,
+    steps: page.steps,
+    category,
+    months,
+    // Version proposée pour le foyer, et version aux quantités du site (plats seulement)
+    household,
+    site,
+    // Recette du site sans aucun changement
+    original: { servings: page.servings, ingredients: page.ingredients },
+    checks: { ...checks, category: category ? 'Déduite du titre.' : 'Non reconnue : à choisir.' },
+    warnings,
+    missingFields: [...getMissingImportFields({ ...page, ingredients: household.ingredients }), ...(household.servings ? [] : ['servings']), ...(category ? [] : ['category'])],
+    ...(await analyzeWithoutSaving(household.ingredients, household.servings)),
   };
 }
 
@@ -867,64 +849,52 @@ router.post('/recipes', async (req, res) => {
   }
 });
 
-// POST /api/recipes/import
-router.post('/recipes/import', async (req, res) => {
-  const { url, forceImport } = req.body;
-  if (!url) {
-    return res.status(400).json({ error: 'URL is required', field: 'url' });
+// POST /api/recipes/import/preview { url } : lit la page et propose une fiche.
+// Rien n'est enregistré : la version vérifiée passe ensuite par POST /api/recipes.
+router.post('/recipes/import/preview', async (req, res) => {
+  const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+  if (!/^https?:\/\/\S+$/i.test(url)) {
+    return res.status(400).json({ error: 'Lien invalide : il doit commencer par http:// ou https://', field: 'url' });
   }
 
   try {
-    const existingRecipe = await findRecipeByExactSourceUrl(String(url).trim());
-    if (existingRecipe) {
-      throwDuplicateImportError(existingRecipe);
-    }
-
-    const recipeData = await scrapeRecipe(url);
-    const persisted = await persistImportedRecipe({
-      url,
-      recipeData,
-      forceImport: forceImport === true,
-    });
-
-    if (persisted.importBlocked) {
-      return res.status(422).json({
-        error: 'Le titre et la photo sont indispensables pour importer une recette.',
-        code: 'IMPORT_BLOCKED',
-        missingFields: persisted.missingFields,
-        recipePreview: persisted.recipePreview,
-      });
-    }
-
-    if (persisted.needsImportReview) {
-      return res.status(422).json({
-        error: 'Certaines informations de la recette n\'ont pas pu être récupérées.',
-        code: 'IMPORT_VALIDATION_FAILED',
-        missingFields: persisted.missingFields,
-        recipePreview: persisted.recipePreview,
-      });
-    }
-
-    res.status(201).json(persisted.recipe);
-  } catch (err) {
-    if (err instanceof APIError) {
-      return res.status(err.statusCode).json({
-        error: err.message,
-        code: err.code,
+    const existingRecipe = await findRecipeByExactSourceUrl(url);
+    if (existingRecipe) throwDuplicateImportError(existingRecipe);
+    res.json(await buildImportPreview(url));
+  } catch (error) {
+    if (error instanceof APIError) {
+      return res.status(error.statusCode).json({
+        error: error.message,
+        code: error.code,
         url,
-        details: err.details || null,
+        details: error.details || null,
       });
     }
+    handleError(error, res, { endpoint: 'POST /api/recipes/import/preview' });
+  }
+});
 
-    console.error(err);
-    res.status(500).json({
-      error: 'Failed to import recipe',
-      code: err.code || 'IMPORT_FAILED',
-      url,
-      details: {
-        message: err.message || 'Erreur inconnue pendant l\'import',
-      },
-    });
+// POST /api/recipes/import enregistrait la recette sans contrôle. Gardé pour les
+// versions de l'app encore en cache, qui affichent ce message.
+router.post('/recipes/import', (_req, res) => {
+  res.status(410).json({
+    error: "L'import demande maintenant une vérification avant l'ajout. Fermez puis rouvrez l'app pour la mettre à jour.",
+    code: 'IMPORT_NEEDS_REVIEW',
+  });
+});
+
+// POST /api/recipes/analyze { ingredients, servings } : valeurs nutritionnelles, sans rien enregistrer
+router.post('/recipes/analyze', async (req, res) => {
+  const { ingredients, servings } = req.body ?? {};
+  if (!Array.isArray(ingredients) || ingredients.length > 100 || ingredients.some((line) => typeof line !== 'string')) {
+    return res.status(400).json({ error: 'ingredients doit être une liste de textes (100 au maximum)', field: 'ingredients' });
+  }
+
+  try {
+    const lines = ingredients.map((line) => line.trim()).filter(Boolean);
+    res.json(await analyzeWithoutSaving(lines, Number.isInteger(servings) && servings > 0 ? servings : null));
+  } catch (error) {
+    handleError(error, res, { endpoint: 'POST /api/recipes/analyze' });
   }
 });
 

@@ -122,9 +122,10 @@ function createRecipesServer(callApi) {
 
   server.registerTool('create_recipe', {
     title: 'Ajouter une recette',
-    description: 'Crée une recette saisie à la main. Sans categoryIds, la catégorie est détectée depuis le titre. Pour une recette venant d\'un site, préférer import_recipe.',
+    description: 'Crée une recette saisie à la main. Sans categoryIds, la catégorie est détectée depuis le titre. Pour une recette venant d\'un site, lire d\'abord la page avec import_recipe et attendre l\'accord d\'Antoine.',
     inputSchema: {
       title: z.string().min(1),
+      verified: z.boolean().optional().describe('true : seulement si Antoine a contrôlé la fiche et donné son accord.'),
       ...Object.fromEntries(Object.entries(recipeFields).map(([key, schema]) => [key, schema.optional()])),
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
@@ -134,23 +135,23 @@ function createRecipesServer(callApi) {
   }));
 
   server.registerTool('import_recipe', {
-    title: 'Importer une recette depuis un lien',
-    description: 'Importe une recette depuis l\'URL d\'un site, comme le bouton d\'import de l\'app. Refuse un lien déjà importé. Si des champs manquent, renvoie un aperçu : relancer avec force=true pour importer quand même, puis compléter avec update_recipe.',
-    inputSchema: {
-      url: z.string().url(),
-      force: z.boolean().optional().describe('Importer même si certains champs (ingrédients, étapes) n\'ont pas été trouvés.'),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-  }, async ({ url, force }) => {
-    const { status, data } = await callApi('POST', '/api/recipes/import', { url, forceImport: force === true });
-    if (status === 201) return toolResult({ imported: true, ...compactRecipe(data) });
+    title: 'Lire une recette depuis un lien',
+    description: 'Lit la page d\'une recette et propose une fiche adaptée au foyer. N\'ENREGISTRE RIEN : montrer la proposition à Antoine (portions, ingrédients, changements, type de plat, protéine, gluten, saison, catégorie, points à vérifier et champs manquants), attendre son accord, puis l\'ajouter avec create_recipe et verified=true. Refuse un lien déjà importé.',
+    inputSchema: { url: z.string().url() },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, async ({ url }) => {
+    const { status, data } = await callApi('POST', '/api/recipes/import/preview', { url });
+    if (status === 200) {
+      const { ingredientsAnalysis, nonMealCategories, ...preview } = data;
+      return toolResult({
+        nextStep: 'Rien n\'est enregistré. Montrer cette proposition à Antoine et attendre son accord avant create_recipe (verified=true).',
+        ...preview,
+      });
+    }
     if (data && data.code === 'DUPLICATE_IMPORTED_RECIPE') {
       return toolError('Cette recette est déjà dans la bibliothèque.', data.details || data);
     }
-    if (data && (data.code === 'IMPORT_VALIDATION_FAILED' || data.code === 'IMPORT_BLOCKED')) {
-      return toolError(`${data.error} Champs manquants : ${(data.missingFields || []).join(', ')}.`, data.recipePreview);
-    }
-    return toolError(`Import impossible (${status}) : ${(data && data.error) || 'erreur inconnue'}`, data && data.details);
+    return toolError(`Lecture impossible (${status}) : ${(data && data.error) || 'erreur inconnue'}`, data && data.details);
   });
 
   server.registerTool('update_recipe', {

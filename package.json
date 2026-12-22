@@ -11,7 +11,8 @@
     "seed": "node src/scripts/seedCategories.js",
     "check:weeks": "node src/scripts/checkIsoWeeks.js",
     "check:categorizer": "node src/scripts/checkCategorizer.js",
-    "check:parser": "node src/scripts/checkIngredientParser.js"
+    "check:parser": "node src/scripts/checkIngredientParser.js",
+    "check:import": "node src/scripts/checkImportProposal.js"
   },
   "keywords": [],
   "author": "",

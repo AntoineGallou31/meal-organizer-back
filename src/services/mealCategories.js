@@ -81,6 +81,22 @@ function isMealCategory(category) {
   return Boolean(category) && !category.is_default && !isNonMealCategory(category);
 }
 
+function isSoupCategory(category) {
+  return toWords(category?.name).some((word) => word === 'soupe' || word === 'veloute');
+}
+
+// Type des categories hors plat : 'soupe', 'autre', ou null pour une categorie de plats
+function getNonMealKind(category) {
+  if (isSoupCategory(category)) return 'soupe';
+  return isNonMealCategory(category) ? 'autre' : null;
+}
+
+// A l'import : 'plat' (doses, type de plat et proteine demandes), 'soupe' ou 'autre'.
+// Une recette sans categorie reconnue est traitee comme un plat, sauf titre sucre.
+function getImportKind(title, category) {
+  return getNonMealKind(category) || (isSweetOrDrinkTitle(title) ? 'autre' : 'plat');
+}
+
 function isSweetOrDrinkTitle(title) {
   // "glacé" (carottes glacées, poulet glacé) n'est pas une glace : l'accent disparait a la normalisation
   let phrase = toPhrase(String(title || '').replace(/glacé/gi, 'glacee'));
@@ -119,4 +135,6 @@ module.exports = {
   isMealCategory,
   isSweetOrDrinkTitle,
   getNonMealReason,
+  getNonMealKind,
+  getImportKind,
 };

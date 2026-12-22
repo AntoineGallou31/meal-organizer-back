@@ -1,3 +1,5 @@
+const { MONTHS } = require('./months');
+
 // Calendrier de saisonnalité (France) : ingrédient -> mois où il est de saison.
 const INGREDIENT_MONTHS = {
   // Légumes
@@ -79,12 +81,12 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Autorise un "s" de pluriel optionnel après chaque mot de la clé, pour
-// matcher "tomates", "pommes de terre", etc. à partir des formes au singulier.
+// Autorise un pluriel en "s" ou en "x" après chaque mot de la clé, pour matcher
+// "tomates", "poireaux", "pommes de terre", etc. à partir des formes au singulier.
 function buildIngredientRegex(key) {
   const pattern = key
     .split(' ')
-    .map((word) => `${escapeRegExp(word)}s?`)
+    .map((word) => `${escapeRegExp(word)}[sx]?`)
     .join(' ');
   return new RegExp(`\\b${pattern}\\b`);
 }
@@ -117,4 +119,29 @@ function detectMonthsFromIngredients(ingredients = []) {
   return [...monthsSet];
 }
 
-module.exports = { detectMonthsFromIngredients };
+// Légumes trouvés toute l'année, ou qui parfument seulement : ils ne fixent pas la saison
+const NOT_SEASONAL = new Set(['oignon', 'pomme de terre', 'citron', 'carotte', 'celeri', 'banane', 'ananas', 'mais', 'grenade', 'raisin', 'chataigne']);
+const PRESERVED = /\b(?:surgelee?s?|conserves?|boites?|sechee?s?|secs?|seche|concentre|coulis|pulpe|puree|concassee?s?|pelee?s?|bouillon|sauce|jus|zeste|vinaigre|huile|sirop|confiture|confite?s?|champignons? de paris|facultati(?:f|ve)s?|haricots? (?:rouges?|blancs?|noirs?)|pois chiches?)\b/;
+
+// Saison d'un plat : les mois où tous ses légumes et fruits frais sont de saison.
+// → { months, reason } ; reason explique la déduction sur l'écran de vérification
+function detectSeason(ingredients = []) {
+  const found = new Map();
+  for (const line of ingredients) {
+    const text = normalizeIngredientText(line).replace(/œ/g, 'oe');
+    if (PRESERVED.test(text)) continue;
+    const match = NORMALIZED_ENTRIES.find(({ regex }) => regex.test(text));
+    if (match && !NOT_SEASONAL.has(match.key)) found.set(match.key, match.months);
+  }
+  if (!found.size) return { months: [...MONTHS], reason: 'Aucun légume frais de saison repéré : toute l’année proposée.' };
+
+  const names = [...found.keys()].join(', ');
+  const common = MONTHS.filter((month) => [...found.values()].every((months) => months.includes(month)));
+  if (common.length) return { months: common, reason: `Déduite de : ${names}.` };
+  return {
+    months: MONTHS.filter((month) => [...found.values()].some((months) => months.includes(month))),
+    reason: `Ces ingrédients n’ont aucun mois en commun : ${names}.`,
+  };
+}
+
+module.exports = { detectMonthsFromIngredients, detectSeason };

@@ -16,7 +16,7 @@ Si les outils `search_recipes`, `get_recipe`, `list_categories`, `create_recipe`
 | `search_recipes` | Chercher par titre, ingrédient, mois, catégorie ; renvoie des résumés |
 | `get_recipe` | Lire une recette complète |
 | `list_categories` | Catégories et leur identifiant |
-| `import_recipe` | Importer depuis le lien d'un site (comme le bouton d'import de l'app) |
+| `import_recipe` | Lire le lien d'un site et proposer une fiche ; n'enregistre rien |
 | `create_recipe` | Créer une recette saisie à la main |
 | `update_recipe` | Modifier une recette existante |
 
@@ -24,15 +24,14 @@ Si les outils `search_recipes`, `get_recipe`, `list_categories`, `create_recipe`
 
 1. **Éviter les doublons.** Chercher d'abord avec `search_recipes` (mots du titre). Si une recette proche existe, la montrer et demander s'il faut la modifier plutôt qu'en créer une autre.
 2. **Choisir la voie.**
-    - Lien d'un site de recettes : `import_recipe`. Un lien Pinterest n'est pas une recette : ouvrir l'épingle et utiliser le lien du site d'origine.
-    - Si l'import renvoie des champs manquants : relancer avec `force: true`, puis compléter avec `update_recipe` (depuis la page de la recette ou ce que donne Antoine).
-    - Texte, photo ou recette dictée, ou site qui refuse l'import : `create_recipe`, avec `sourceUrl` s'il y a un lien.
-3. **Remplir correctement.**
-    - `ingredients` : une ligne par ingrédient, quantité et unité en tête (« 200 g de riz basmati », « 2 oignons »). Garder la recette d'origine : les adaptations du foyer (sans gluten, portions) restent dans le planning, pas dans la base.
-    - `steps` : une étape par entrée, sans numéro.
-    - `servings` : portions de la recette d'origine.
-    - `months` : mois de saison avec les accents, première lettre majuscule : Janvier, Février, Mars, Avril, Mai, Juin, Juillet, Août, Septembre, Octobre, Novembre, Décembre. Les omettre pour qu'ils soient déduits des ingrédients.
-    - Catégorie : la laisser détecter, sauf demande ; sinon prendre l'identifiant dans `list_categories`.
+    - Lien d'un site de recettes : `import_recipe`. L'outil lit la page et propose une fiche, **sans rien enregistrer**. Un lien Pinterest dont le site d'origine n'est pas trouvé : ouvrir l'épingle et utiliser le lien du site.
+    - Site bloqué (`blocked: true`), texte, photo ou recette dictée : remplir la fiche avec ce que donne Antoine.
+3. **Faire vérifier avant tout ajout.** Montrer la fiche complète : titre, portions, ingrédients, étapes, catégorie, saison, et pour un plat le type, ce qu'il faut ajouter et la protéine, plus le gluten et la variante pour Sophie. Dire ce qui a été changé (`changes`), déduit (`checks`), ce qui manque (`missingFields`) et les avertissements (`warnings`). Attendre un accord explicite, puis `create_recipe` avec `verified: true` et `sourceUrl`. Ne jamais ajouter une recette sans cet accord.
+    - `ingredients` : une ligne par ingrédient, quantité et unité en tête (« 200 g de riz basmati », « 2 oignons »). Pour un plat, la proposition `household` est la version du foyer pour 4 portions ; `site` garde les quantités du site, si Antoine les préfère.
+    - `steps` : une étape par entrée, sans numéro, comme sur le site. Corriger seulement celles qui citent un ingrédient retiré, avec l'accord d'Antoine.
+    - Obligatoires : titre, portions, ingrédients, étapes, catégorie, et pour un plat le type, le gluten, et la protéine d'un plat complet. Pas de type ni de protéine pour les desserts, soupes et apéritifs.
+    - `months` : mois de saison avec les accents, première lettre majuscule : Janvier, Février, Mars, Avril, Mai, Juin, Juillet, Août, Septembre, Octobre, Novembre, Décembre.
+    - Catégorie : identifiant pris dans `list_categories`.
 4. **Confirmer.** Après la création, donner en une ou deux lignes le titre, la catégorie retenue, les portions et les mois.
 
 ## Modifier une recette
