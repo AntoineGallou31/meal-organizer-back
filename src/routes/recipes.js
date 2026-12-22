@@ -15,7 +15,7 @@ const { getRecipeStats } = require('../services/recipeStats');
 const { onlyIncompleteRecipes } = require('../services/recipeCompleteness');
 const { analyzeRecipe, getDefaultMatcher, toGrams } = require('../services/ingredientAnalyzer');
 const { FOOD_COLUMNS } = require('../services/foodMatchers');
-const { selectWithNutrition } = require('../services/schemaFallback');
+const { isVerifiedColumnMissing, selectWithExtraColumns } = require('../services/schemaFallback');
 const validateUUID = require('../middlewares/validateUUID');
 const { APIError, handleError } = require('../services/errorHandler');
 const router = Router();
@@ -378,7 +378,7 @@ function parsePositiveInteger(value, fallback) {
 }
 
 async function fetchRecipeWithCategoriesById(recipeId) {
-  const { data, error } = await selectWithNutrition((extraColumns) => supabase
+  const { data, error } = await selectWithExtraColumns((extraColumns) => supabase
     .from('recipes')
     .select(`${extraColumns}id,title,image_url,prep_time,servings,ingredients,steps,source_url,months,created_at,recipe_categories(categories(id,name,color))`)
     .eq('id', recipeId)
@@ -430,6 +430,10 @@ function normalizeRecipePayload(body = {}, { partial = false } = {}) {
     steps,
     source_url: body.sourceUrl ?? undefined,
     months,
+    // verified: true date la vérification du moment, false l'annule
+    verified_at: typeof body.verified === 'boolean'
+      ? (body.verified ? new Date().toISOString() : null)
+      : undefined,
   };
 
   if (partial) {
@@ -486,6 +490,10 @@ router.get('/recipes', async (req, res) => {
       : [];
     // protein=vegetale|animale|oeufs-laitiers
     const protein = typeof req.query.protein === 'string' ? req.query.protein.trim() : '';
+    // verified=true : recettes verifiees ; verified=false : celles qui restent a verifier
+    const verified = req.query.verified === 'true' || req.query.verified === 'false'
+      ? req.query.verified === 'true'
+      : null;
 
     // Validation
     if (categoryId && !UUID_REGEX.test(categoryId)) {
@@ -522,7 +530,7 @@ router.get('/recipes', async (req, res) => {
     const neverCooked = req.query.cooked === 'never';
     const cookCountMap = sortByPopularity || includeCookCount || neverCooked ? await getCookCountMap() : null;
 
-    // extraColumns : colonnes nutrition, absentes tant que nutrition.sql n'a pas ete execute
+    // extraColumns : colonnes nutrition et verified_at, absentes tant que leur fichier SQL n'a pas ete execute
     const buildQuery = (extraColumns) => {
       let query = supabase.from('recipes').select(`${extraColumns}${selectString}`);
 
@@ -550,6 +558,9 @@ router.get('/recipes', async (req, res) => {
       if (protein) {
         query = query.eq('main_protein', protein);
       }
+      if (verified !== null) {
+        query = verified ? query.not('verified_at', 'is', null) : query.is('verified_at', null);
+      }
 
       // Exclusion faite dans la requete, avant la pagination, pour que les pages restent justes
       if (neverCooked) {
@@ -576,8 +587,9 @@ router.get('/recipes', async (req, res) => {
       return query;
     };
 
-    const { data, error } = await selectWithNutrition(buildQuery, {
+    const { data, error } = await selectWithExtraColumns(buildQuery, {
       requireColumns: diet.length > 0 || Boolean(protein),
+      requireVerified: verified !== null,
     });
     if (error) {
       throw new APIError(
@@ -672,7 +684,7 @@ router.get('/recipes/:id', validateUUID('id'), async (req, res) => {
     let similarRecipes = [];
 
     if (recipeCategoryIds.length) {
-      const { data: similar, error: similarError } = await selectWithNutrition((extraColumns) => supabase
+      const { data: similar, error: similarError } = await selectWithExtraColumns((extraColumns) => supabase
         .from('recipes')
         .select(`${extraColumns}id,title,image_url,prep_time,servings,ingredients,steps,source_url,months,created_at,recipe_categories!inner(category_id,categories(id,name,color))`)
         .neq('id', req.params.id)
@@ -857,6 +869,9 @@ router.put('/recipes/:id', validateUUID('id'), async (req, res) => {
       .eq('id', req.params.id)
       .select('id')
       .single();
+    if (isVerifiedColumnMissing(error)) {
+      throw new APIError('La colonne verified_at manque : exécuter src/scripts/sql/verified.sql', 503, 'VERIFIED_COLUMN_MISSING');
+    }
     if (error) throw error;
     if (!data) {
       throw new APIError('Recette non trouvée avec cet ID', 404, 'RECIPE_NOT_FOUND');

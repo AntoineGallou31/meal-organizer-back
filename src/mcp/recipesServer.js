@@ -73,6 +73,7 @@ function createRecipesServer(callApi) {
       categoryId: uuidSchema.optional(),
       prepMax: z.number().int().positive().optional().describe('Temps de préparation maximal, en minutes.'),
       incomplete: z.boolean().optional().describe('true : seulement les recettes sans ingrédients ou sans étapes.'),
+      verified: z.boolean().optional().describe('true : seulement les recettes vérifiées ; false : celles qui restent à vérifier.'),
       sort: z.enum(['newest', 'oldest', 'prepTime', 'popular']).optional(),
       page: z.number().int().positive().optional(),
       limit: z.number().int().min(1).max(100).optional().describe('Résultats par page (24 par défaut).'),
@@ -87,8 +88,8 @@ function createRecipesServer(callApi) {
     return toolResult({
       page: data.page,
       hasMore: data.hasMore,
-      items: data.items.map(({ id, title, prepTime, category, cookCount }) => ({
-        id, title, prepTime, category, cookCount,
+      items: data.items.map(({ id, title, prepTime, category, cookCount, verified }) => ({
+        id, title, prepTime, category, cookCount, verified,
       })),
     });
   }));
@@ -152,6 +153,7 @@ function createRecipesServer(callApi) {
     inputSchema: {
       id: uuidSchema,
       title: z.string().min(1).optional(),
+      verified: z.boolean().optional().describe('true : marque la recette comme vérifiée, à la date du jour ; false : annule la vérification.'),
       ...Object.fromEntries(Object.entries(recipeFields).map(([key, schema]) => [key, schema.optional()])),
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
