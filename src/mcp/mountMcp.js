@@ -19,7 +19,7 @@ function jsonRpcError(res, status, message) {
 }
 
 // Les outils passent par l'API REST de ce même déploiement, avec le jeton MCP
-// (accepté par requireUser comme celui du propriétaire).
+// (accepté par requireAccess).
 function apiBaseUrl(req) {
   if (process.env.MCP_API_BASE_URL) return process.env.MCP_API_BASE_URL.replace(/\/$/, '');
   const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();

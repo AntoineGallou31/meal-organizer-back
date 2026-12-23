@@ -36,8 +36,9 @@ app.get('/ping', (_req, res) => {
   res.send('pong');
 });
 
-app.use('/api', require('../src/middlewares/requireUser'));
-app.use('/api', blockWritesInDemo, require('../src/routes/users'));
+app.use('/api', require('../src/middlewares/requireAccess'));
+// Permet à l'app de vérifier un mot de passe
+app.get('/api/access', (_req, res) => res.status(204).send());
 app.use('/api', blockWritesInDemo, require('../src/routes/categories'));
 app.use('/api', blockWritesInDemo, require('../src/routes/recipes'));
 app.use('/api', blockWritesInDemo, require('../src/routes/mealPlan'));

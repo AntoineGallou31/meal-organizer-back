@@ -38,19 +38,19 @@ async function countFavoriteRecipes() {
 }
 
 // Plats complets de GET /api/recipes/suggestions pour la semaine en cours
-async function countSuggestions(user) {
-  const { total } = await getSeasonalSuggestions({ page: 1, limit: 1, dishType: 'plat-complet', user });
+async function countSuggestions() {
+  const { total } = await getSeasonalSuggestions({ page: 1, limit: 1, dishType: 'plat-complet' });
   return total;
 }
 
 // Compteurs de l'onglet Recettes (sous-titre et raccourcis)
-async function getRecipeStats(user) {
+async function getRecipeStats() {
   const [total, seasonal, favorites, toComplete, suggestions] = await Promise.all([
     countRecipes(),
     countSeasonalRecipes(),
     countFavoriteRecipes(),
     countIncompleteRecipes(),
-    countSuggestions(user),
+    countSuggestions(),
   ]);
   return { total, seasonal, favorites, toComplete, suggestions };
 }

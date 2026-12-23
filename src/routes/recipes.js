@@ -634,7 +634,7 @@ router.get('/recipes', async (req, res) => {
     const includeCookCount = req.query.includeCookCount === 'true';
     // cooked=never : seulement les recettes jamais planifiees a une date passee
     const neverCooked = req.query.cooked === 'never';
-    const cookCountMap = sortByPopularity || includeCookCount || neverCooked ? await getCookCountMap(req.user) : null;
+    const cookCountMap = sortByPopularity || includeCookCount || neverCooked ? await getCookCountMap() : null;
 
     // extraColumns : colonnes nutrition, verified_at, type de plat, protéine et gluten, absentes tant que leur fichier SQL n'a pas ete execute
     const buildQuery = (extraColumns) => {
@@ -746,7 +746,7 @@ router.get('/recipes', async (req, res) => {
 // Declaree avant /recipes/:id, sinon "stats" serait pris pour un id.
 router.get('/recipes/stats', async (req, res) => {
   try {
-    res.json(await getRecipeStats(req.user));
+    res.json(await getRecipeStats());
   } catch (error) {
     handleError(error, res, { endpoint: 'GET /api/recipes/stats' });
   }
@@ -767,7 +767,7 @@ router.get('/recipes/suggestions', async (req, res) => {
       throw new APIError(`Le paramètre dishType doit être l'un de : ${DISH_TYPES.join(', ')}`, 400, 'INVALID_DISH_TYPE');
     }
 
-    const { items, hasMore, total } = await getSeasonalSuggestions({ page, limit, date, dishType, user: req.user });
+    const { items, hasMore, total } = await getSeasonalSuggestions({ page, limit, date, dishType });
 
     res.json({
       page,
@@ -827,7 +827,7 @@ router.get('/recipes/:id', validateUUID('id'), async (req, res) => {
       similarRecipes = [...unique.values()];
     }
 
-    const cookCount = await getCookCountForRecipe(req.params.id, req.user);
+    const cookCount = await getCookCountForRecipe(req.params.id);
     const ingredientsAnalysis = await fetchIngredientsAnalysis(req.params.id);
 
     res.json({
