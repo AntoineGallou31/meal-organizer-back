@@ -4,21 +4,9 @@
 //   - /mcp/<MCP_TOKEN>                       (connecteur personnalisé claude.ai, app mobile)
 //   - /mcp + en-tête Authorization: Bearer   (Claude Code : claude mcp add --header)
 // Sans MCP_TOKEN (32 caractères minimum), le connecteur est désactivé.
-const crypto = require('crypto');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { createRecipesServer } = require('./recipesServer');
-
-const MIN_TOKEN_LENGTH = 32;
-
-function sha256(value) {
-  return crypto.createHash('sha256').update(String(value)).digest();
-}
-
-function isValidToken(candidate) {
-  const expected = process.env.MCP_TOKEN || '';
-  if (!candidate || expected.length < MIN_TOKEN_LENGTH) return false;
-  return crypto.timingSafeEqual(sha256(candidate), sha256(expected));
-}
+const { isValidToken } = require('./token');
 
 function bearerToken(req) {
   const header = req.headers.authorization || '';
@@ -30,18 +18,22 @@ function jsonRpcError(res, status, message) {
   res.status(status).json({ jsonrpc: '2.0', error: { code: -32000, message }, id: null });
 }
 
-// Les outils passent par l'API REST de ce même déploiement.
+// Les outils passent par l'API REST de ce même déploiement, avec le jeton MCP
+// (accepté par requireUser comme celui du propriétaire).
 function apiBaseUrl(req) {
   if (process.env.MCP_API_BASE_URL) return process.env.MCP_API_BASE_URL.replace(/\/$/, '');
   const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   return `${proto}://${req.headers.host}`;
 }
 
-function createApiCaller(baseUrl) {
+function createApiCaller(baseUrl, token) {
   return async (method, path, body) => {
     const response = await fetch(`${baseUrl}${path}`, {
       method,
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await response.text();
@@ -68,7 +60,7 @@ async function handleMcp(req, res, token) {
     return jsonRpcError(res, 405, 'Méthode non autorisée.');
   }
 
-  const server = createRecipesServer(createApiCaller(apiBaseUrl(req)));
+  const server = createRecipesServer(createApiCaller(apiBaseUrl(req), token));
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -92,4 +84,4 @@ function mountMcp(app) {
   app.all('/mcp/:token', (req, res) => handleMcp(req, res, req.params.token));
 }
 
-module.exports = { mountMcp, isValidToken };
+module.exports = { mountMcp };

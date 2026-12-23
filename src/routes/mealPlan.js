@@ -4,6 +4,7 @@ const { APIError, handleError } = require('../services/errorHandler');
 const { mapRecipeWithCategories } = require('../services/recipeMapper');
 const { toIsoWeek } = require('../services/recipeRecommendation');
 const { isMissingColumnError } = require('../services/schemaFallback');
+const { onlyPlanOf, planOwnerColumns } = require('../services/users');
 const router = Router();
 
 const SLOT_VALUES = ['lunch', 'dinner'];
@@ -58,13 +59,13 @@ const sortItems = (items) => {
     });
 };
 
-const fetchMealPlanItemsWithSchemaFallback = async (weekDays) => {
+const fetchMealPlanItemsWithSchemaFallback = async (weekDays, user) => {
     for (let i = 0; i < MEAL_PLAN_ITEM_SELECT_CANDIDATES.length; i += 1) {
         const selectClause = MEAL_PLAN_ITEM_SELECT_CANDIDATES[i];
-        const { data, error } = await supabase
+        const { data, error } = await onlyPlanOf(supabase
             .from('meal_plan_items')
             .select(selectClause)
-            .in('date', weekDays);
+            .in('date', weekDays), user);
 
         if (!error) {
             return data || [];
@@ -85,7 +86,7 @@ router.get('/meal-plan', async (req, res) => {
         const week = req.query.week || toIsoWeek(new Date());
 
         const weekDays = getWeekDays(week);
-        const mealPlanItems = (await fetchMealPlanItemsWithSchemaFallback(weekDays))
+        const mealPlanItems = (await fetchMealPlanItemsWithSchemaFallback(weekDays, req.user))
             .map(toMealPlanItemResponse);
 
         const weekSchedule = weekDays.map(date => {
@@ -165,7 +166,7 @@ router.post('/meal-plan/items', async (req, res) => {
 
         const { data, error } = await supabase
             .from('meal_plan_items')
-            .insert(payload)
+            .insert({ ...payload, ...planOwnerColumns(req.user) })
             .select('id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,source_url,ingredients,steps,recipe_categories(category_id,categories(id,name,color)))')
             .single();
 
@@ -189,10 +190,10 @@ router.delete('/meal-plan/items/:id', async (req, res) => {
     try {
         const { id } = req.params;
 
-        const { data, error } = await supabase
+        const { data, error } = await onlyPlanOf(supabase
             .from('meal_plan_items')
             .delete()
-            .eq('id', id)
+            .eq('id', id), req.user)
             .select('id')
             .maybeSingle();
 
@@ -245,10 +246,10 @@ router.put('/meal-plan/items/:id', async (req, res) => {
             updates.note = note === null ? null : String(note).trim();
         }
 
-        const { data, error } = await supabase
+        const { data, error } = await onlyPlanOf(supabase
             .from('meal_plan_items')
             .update(updates)
-            .eq('id', id)
+            .eq('id', id), req.user)
             .select('id,date,slot,position,type,recipe_id,note,created_at,recipes(id,title,image_url,source_url,ingredients,steps,recipe_categories(category_id,categories(id,name,color)))')
             .maybeSingle();
 
@@ -275,10 +276,10 @@ router.delete('/meal-plan/:date/:slot', async (req, res) => {
             return res.status(400).json({ error: 'slot doit être "lunch" ou "dinner"' });
         }
 
-        const { error } = await supabase
+        const { error } = await onlyPlanOf(supabase
             .from('meal_plan_items')
             .delete()
-            .match({ date, slot });
+            .match({ date, slot }), req.user);
 
         if (error) throw error;
 

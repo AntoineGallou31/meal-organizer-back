@@ -36,6 +36,8 @@ app.get('/ping', (_req, res) => {
   res.send('pong');
 });
 
+app.use('/api', require('../src/middlewares/requireUser'));
+app.use('/api', blockWritesInDemo, require('../src/routes/users'));
 app.use('/api', blockWritesInDemo, require('../src/routes/categories'));
 app.use('/api', blockWritesInDemo, require('../src/routes/recipes'));
 app.use('/api', blockWritesInDemo, require('../src/routes/mealPlan'));

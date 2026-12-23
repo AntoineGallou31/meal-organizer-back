@@ -36,6 +36,11 @@ Idées de repas de saison à la date du repas à remplir, sans les recettes au m
 - Recette existante ou note libre par case, avec auto-complétion `@recette`.
 - Historique utilisé pour calculer popularité et fréquence de cuisine.
 
+### 👥 Accès par lien personnel
+- Pas d'inscription ni de mot de passe : chaque personne ouvre son lien, qui contient un code.
+- Le propriétaire crée et retire des invités depuis l'app. Un invité a son propre planning et consulte les recettes sans pouvoir les modifier.
+- S'active en exécutant `src/scripts/sql/users.sql` dans Supabase. Sans ce script (démo), l'app reste ouverte.
+
 ### 📱 PWA
 - Installable sur mobile et desktop.
 - **Web Share Target** : partage un lien de recette depuis n'importe quelle app pour lancer l'import directement dans Meal Organizer.

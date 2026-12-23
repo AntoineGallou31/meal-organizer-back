@@ -4,6 +4,7 @@ const { getIncompleteRecipeIds } = require('./recipeCompleteness');
 const { MONTHS, normalizeMonth } = require('./months');
 const { rankSuggestions } = require('./suggestionRanking');
 const { selectWithExtraColumns } = require('./schemaFallback');
+const { onlyPlanOf } = require('./users');
 
 // Nombre de derniers repas planifies (faits) a regarder pour la diversite.
 const RECENT_MEALS_WINDOW = 5;
@@ -65,16 +66,16 @@ function getWeekBounds(dateString) {
 // Recettes au menu entre le lundi de la semaine precedente et le dimanche de la
 // semaine suivante, bornes incluses, autour de la semaine de reference : faites la
 // semaine d'avant, ou deja prevues. Renvoie id -> motif (la date la plus ancienne l'emporte).
-async function getRecentlyPlannedRecipes(referenceDate) {
+async function getRecentlyPlannedRecipes(referenceDate, user) {
   const { previousMonday, monday, sunday, nextSunday } = getWeekBounds(referenceDate);
-  const { data, error } = await supabase
+  const { data, error } = await onlyPlanOf(supabase
     .from('meal_plan_items')
     .select('recipe_id,date')
     .eq('type', 'recipe')
     .not('recipe_id', 'is', null)
     .gte('date', previousMonday)
     .lte('date', nextSunday)
-    .order('date', { ascending: true });
+    .order('date', { ascending: true }), user);
 
   if (error) throw error;
 
@@ -90,14 +91,14 @@ async function getRecentlyPlannedRecipes(referenceDate) {
 
 // Historique des recettes deja planifiees a une date passee : pour chacune,
 // nombre de fois faite et date de la derniere fois.
-async function getCookHistoryMap() {
-  const { data, error } = await supabase
+async function getCookHistoryMap(user) {
+  const { data, error } = await onlyPlanOf(supabase
     .from('meal_plan_items')
     .select('recipe_id,date')
     .eq('type', 'recipe')
     .lt('date', getParisToday())
     .not('recipe_id', 'is', null)
-    .order('date', { ascending: false });
+    .order('date', { ascending: false }), user);
 
   if (error) throw error;
 
@@ -115,15 +116,15 @@ async function getCookHistoryMap() {
 
 // Categories des N derniers repas planifies (passes), pour penaliser la
 // repetition d'une meme categorie d'un coup a l'autre.
-async function getRecentCategoryIds(limit = RECENT_MEALS_WINDOW) {
-  const { data, error } = await supabase
+async function getRecentCategoryIds(user, limit = RECENT_MEALS_WINDOW) {
+  const { data, error } = await onlyPlanOf(supabase
     .from('meal_plan_items')
     .select('date,recipes(recipe_categories(category_id))')
     .eq('type', 'recipe')
     .lt('date', getParisToday())
     .not('recipe_id', 'is', null)
     .order('date', { ascending: false })
-    .limit(limit);
+    .limit(limit), user);
 
   if (error) throw error;
 
@@ -192,8 +193,9 @@ function toCandidate(recipe, { referenceDate, history, recentCategoryIds }) {
 }
 
 // Tout ce qu'il faut pour decider et classer les suggestions d'une semaine de
-// reference (`date`, YYYY-MM-DD : date du repas a remplir ; par defaut aujourd'hui a Paris).
-async function loadSuggestionContext({ date } = {}) {
+// reference (`date`, YYYY-MM-DD : date du repas a remplir ; par defaut aujourd'hui a Paris),
+// d'apres le planning de `user`.
+async function loadSuggestionContext({ date, user } = {}) {
   const referenceDate = date || getParisToday();
   const [
     { data: recipes, error },
@@ -206,10 +208,10 @@ async function loadSuggestionContext({ date } = {}) {
     selectWithExtraColumns((extraColumns) => supabase
       .from('recipes')
       .select(`${extraColumns}id,title,image_url,months,created_at,recipe_categories(category_id,categories(id,name,color))`)),
-    getCookHistoryMap(),
-    getRecentCategoryIds(),
+    getCookHistoryMap(user),
+    getRecentCategoryIds(user),
     getCategoryMap(),
-    getRecentlyPlannedRecipes(referenceDate),
+    getRecentlyPlannedRecipes(referenceDate, user),
     getIncompleteRecipeIds(),
   ]);
 
@@ -230,8 +232,8 @@ async function loadSuggestionContext({ date } = {}) {
 // d'avant, la meme semaine ou celle d'apres. Les exclusions sont faites avant la pagination.
 // dishType : 'plat-complet', 'accompagnement' (tout le reste : accompagnements, soupes et
 // plats sans type), ou rien pour les deux, plats complets d'abord. Ordre : suggestionRanking.js.
-async function getSeasonalSuggestions({ page = 1, limit = 10, date, dishType } = {}) {
-  const context = await loadSuggestionContext({ date });
+async function getSeasonalSuggestions({ page = 1, limit = 10, date, dishType, user } = {}) {
+  const context = await loadSuggestionContext({ date, user });
 
   const candidates = context.recipes
     .filter((recipe) => !getExclusionReason(recipe, context))
