@@ -30,6 +30,17 @@ function getIssue(row) {
   return null;
 }
 
+// Apports d'une ligne, pour le poids retenu : glucides, protéines, lipides, fibres
+const LINE_NUTRIENTS = ['proteins_g', 'carbs_g', 'fat_g', 'fibers_g'];
+
+function getLineNutrients(grams, food) {
+  return Object.fromEntries(LINE_NUTRIENTS.map((key) => {
+    const per100 = food?.[key];
+    const value = per100 === null || per100 === undefined ? NaN : Number(per100);
+    return [key, Number.isFinite(value) ? Math.round(grams * value) / 100 : null];
+  }));
+}
+
 // Ligne de recipe_ingredients → format de l'API
 function describeRow(row, food) {
   const counted = row.status !== 'ignored' && food && row.grams !== null && row.grams !== undefined;
@@ -42,6 +53,7 @@ function describeRow(row, food) {
     grams: row.grams ?? null,
     gramsSource: getGramsSource(row, food),
     kcal: counted && Number.isFinite(energy) ? Math.round((Number(row.grams) * energy) / 100) : null,
+    nutrients: counted ? getLineNutrients(Number(row.grams), food) : null,
     status: row.status,
     matchScore: row.match_score ?? null,
     matchMethod: row.match_method ?? null,

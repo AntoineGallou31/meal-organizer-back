@@ -59,7 +59,7 @@ async function analyzeSafely(recipeId, endpoint, manualRows = null) {
 async function fetchIngredientsAnalysis(recipeId) {
   const { data, error } = await supabase
     .from('recipe_ingredients')
-    .select('position,raw_text,quantity,unit,food_id,grams,status,match_score,match_method,foods(name,energy_kcal,unit_weights,density)')
+    .select('position,raw_text,quantity,unit,food_id,grams,status,match_score,match_method,foods(name,energy_kcal,proteins_g,carbs_g,fat_g,fibers_g,unit_weights,density)')
     .eq('recipe_id', recipeId)
     .order('position', { ascending: true });
   if (error) {
