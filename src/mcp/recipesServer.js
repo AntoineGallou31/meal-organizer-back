@@ -1,10 +1,11 @@
-// Serveur MCP "Meal Organizer — recettes" : expose la bibliothèque de recettes
-// à Claude (app, web, Claude Code). Chaque outil appelle l'API REST existante,
+// Serveur MCP "Meal Organizer" : expose la bibliothèque de recettes et le planning
+// des repas (planningTools.js) à Claude (app, web, Claude Code). Chaque outil appelle l'API REST existante,
 // pour garder exactement les mêmes règles que l'app (catégorisation, saison,
 // détection de doublons, scraping).
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { z } = require('zod');
 const { MONTHS } = require('../services/months');
+const { registerPlanningTools } = require('./planningTools');
 
 // Les écritures sans accent, qu'un client peut avoir gardées en mémoire, sont corrigées par l'API
 const monthSchema = z.enum([...MONTHS, 'Fevrier', 'Aout', 'Decembre']);
@@ -203,6 +204,8 @@ function createRecipesServer(callApi) {
     }
     return toolResult({ updated: true, ...compactRecipe(await call('GET', `/api/recipes/${id}`)) });
   }));
+
+  registerPlanningTools(server, { call, safe, toolResult, toolError });
 
   return server;
 }

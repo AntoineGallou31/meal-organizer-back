@@ -1,8 +1,8 @@
-# Connecteur Claude « Meal Organizer — recettes »
+# Connecteur Claude « Meal Organizer »
 
-Le back expose un serveur MCP (transport Streamable HTTP, sans session) qui permet à Claude de chercher, lire, ajouter, importer et modifier les recettes. Les outils passent par l'API REST du même déploiement : mêmes règles que l'app (catégorie et saison détectées, doublons d'import refusés). Il n'y a pas d'outil de suppression.
+Le back expose un serveur MCP (transport Streamable HTTP, sans session) qui permet à Claude de chercher, lire, ajouter, importer et modifier les recettes, et de gérer le planning des repas (lire, ajouter, déplacer, modifier, retirer). Les outils passent par l'API REST du même déploiement : mêmes règles que l'app (catégorie et saison détectées, doublons d'import refusés). Il n'y a pas d'outil de suppression de recette.
 
-Code : `src/mcp/recipesServer.js` (outils) et `src/mcp/mountMcp.js` (route et jeton).
+Code : `src/mcp/recipesServer.js` (outils des recettes), `src/mcp/planningTools.js` (outils du planning) et `src/mcp/mountMcp.js` (route et jeton).
 
 ## Mise en service
 

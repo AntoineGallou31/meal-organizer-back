@@ -214,7 +214,7 @@ router.delete('/meal-plan/items/:id', async (req, res) => {
 router.put('/meal-plan/items/:id', async (req, res) => {
     try {
         const { id } = req.params;
-        const { note, recipeId, position, type } = req.body;
+        const { note, recipeId, position, type, date, slot } = req.body;
 
         if (!id) {
             return res.status(400).json({ error: 'id est requis' });
@@ -235,6 +235,20 @@ router.put('/meal-plan/items/:id', async (req, res) => {
                 return res.status(400).json({ error: 'position doit être un entier >= 0' });
             }
             updates.position = normalizedPosition;
+        }
+
+        if (date !== undefined) {
+            if (!date) {
+                return res.status(400).json({ error: 'date invalide' });
+            }
+            updates.date = date;
+        }
+
+        if (slot !== undefined) {
+            if (!SLOT_VALUES.includes(slot)) {
+                return res.status(400).json({ error: 'slot doit être "lunch" ou "dinner"' });
+            }
+            updates.slot = slot;
         }
 
         if (recipeId !== undefined) {
